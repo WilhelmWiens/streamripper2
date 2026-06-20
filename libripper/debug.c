@@ -1,0 +1,114 @@
+/* debug.c
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
+ */
+#include <stdio.h>
+#include <string.h>
+#include <stdarg.h>
+#include <stdlib.h>
+#include <glib.h>
+
+#include "srtypes.h"
+#include "rip_manager.h"
+#include "debug.h"
+
+
+/*****************************************************************************
+ * Public functions
+ *****************************************************************************/
+#define DEBUG_BUF_LEN 2048
+static int debug_on = 0;
+static FILE* gcsfp = 0;
+static GMutex debug_lock;
+static char* debug_filename = 0;
+static char filename_buf[SR_MAX_PATH];
+static char* default_filename = "gcs.txt";
+static int debug_initialized = 0;
+
+void
+debug_set_filename (char* filename)
+{
+    g_strlcpy (filename_buf, filename, SR_MAX_PATH);
+    debug_filename = filename_buf;
+}
+
+void
+debug_enable (void)
+{
+    debug_on = 1;
+    if (!debug_filename) {
+	debug_filename = default_filename;
+    }
+}
+
+void
+debug_open (void)
+{
+    if (!debug_on) return;
+    if (!gcsfp) {
+	gcsfp = fopen(debug_filename, "a");
+	if (!gcsfp) {
+	    debug_on = 0;
+	}
+    }
+}
+
+void
+debug_close (void)
+{
+    if (!debug_on) return;
+    if (gcsfp) {
+	fclose(gcsfp);
+	gcsfp = 0;
+    }
+}
+
+void
+debug_printf (char* fmt, ...)
+{
+    int was_open = 1;
+    va_list argptr;
+
+    if (!debug_on) {
+	return;
+    }
+
+    g_mutex_lock (&debug_lock);
+
+    va_start (argptr, fmt);
+    if (!gcsfp) {
+	was_open = 0;
+	debug_open();
+	if (!gcsfp) {
+	    g_mutex_unlock (&debug_lock);
+	    return;
+	}
+    }
+    if (!debug_initialized) {
+	debug_initialized = 1;
+	fprintf (gcsfp, "=========================\n");
+	fprintf (gcsfp, "STREAMRIPPER " SRPLATFORM " " SRVERSION "\n");
+    }
+
+    vfprintf (gcsfp, fmt, argptr);
+    fflush (gcsfp);
+
+    va_end (argptr);
+    if (!was_open) {
+	debug_close ();
+    }
+    g_mutex_unlock (&debug_lock);
+}
+

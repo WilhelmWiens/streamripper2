@@ -1,0 +1,59 @@
+/* filelib.h
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
+ */
+#ifndef __FILELIB_H__
+#define __FILELIB_H__
+
+#include "srtypes.h"
+#include "errors.h"
+
+#define SR_MIN_FILENAME		54     /* For files in incomplete */
+#define SR_MIN_COMPLETEDIR      10     /* For dir with radio station name */
+#define SR_DATE_LEN		11
+#define SR_MIN_COMPLETE_W_DATE	(SR_MIN_COMPLETEDIR+SR_DATE_LEN)
+/* Directory lengths, including trailing slash */
+#define SR_MAX_INCOMPLETE  (SR_MAX_PATH-SR_MIN_FILENAME)
+#define SR_MAX_COMPLETE    (SR_MAX_INCOMPLETE-strlen("incomplete/"))
+#define SR_MAX_BASE        (SR_MAX_COMPLETE-SR_MIN_COMPLETEDIR-strlen("/"))
+#define SR_MAX_BASE_W_DATE (SR_MAX_BASE-SR_MIN_COMPLETE_W_DATE)
+
+
+error_code
+filelib_init (RIP_MANAGER_INFO* rmi,
+	      BOOL do_individual_tracks,
+	      BOOL do_count,
+	      int count_start,
+	      BOOL keep_incomplete,
+	      BOOL do_show_file,
+	      int content_type,
+	      char* output_directory,
+	      char* output_pattern,
+	      char* showfile_pattern,
+	      int get_separate_dirs,
+	      int get_date_stamp,
+	      char* icy_name);
+error_code filelib_start (RIP_MANAGER_INFO* rmi, TRACK_INFO* ti);
+error_code filelib_write_track (RIP_MANAGER_INFO* rmi, char *buf, u_long size);
+error_code
+filelib_write_show (RIP_MANAGER_INFO* rmi, char *buf, u_long size);
+error_code filelib_write_cue (RIP_MANAGER_INFO* rmi, TRACK_INFO* ti, int secs);
+error_code
+filelib_end (RIP_MANAGER_INFO* rmi,
+	     TRACK_INFO* ti, enum OverwriteOpt overwrite,
+	     BOOL truncate_dup, char *fullpath);
+void filelib_shutdown (RIP_MANAGER_INFO* rmi);
+
+#endif //FILELIB
