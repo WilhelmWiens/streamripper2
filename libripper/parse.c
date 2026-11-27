@@ -111,6 +111,8 @@ use_default_rules (RIP_MANAGER_INFO* rmi)
 
     /* compile regular expressions */
     for (rulep = rmi->parse_rules; rulep->cmd; rulep++) {
+	rulep->match = g_strdup (rulep->match);
+	rulep->subst = g_strdup (rulep->subst);
 	compile_rule (rulep, rulep->match);
     }
 }
@@ -261,9 +263,9 @@ init_metadata_parser (RIP_MANAGER_INFO* rmi, char* rules_file)
 	if (ri+1 != rn) {
 	    rmi->parse_rules = realloc (rmi->parse_rules,
 					(ri+1) * sizeof(Parse_Rule));
-	    memset (&rmi->parse_rules[ri], 0, sizeof(Parse_Rule));
 	    rn = ri+1;
 	}
+	memset (&rmi->parse_rules[ri], 0, sizeof(Parse_Rule));
 
 
 	/* Get next line from file */
@@ -422,6 +424,7 @@ parse_metadata (RIP_MANAGER_INFO* rmi, TRACK_INFO* ti)
 		rc = g_regex_match (rulep->reg, query_string, 0, &match_info);
 		if (rc == 0) {
 		    /* Didn't match rule. */
+		    g_match_info_free (match_info);
 		    continue;
 		}
 		nmatch = g_match_info_get_match_count (match_info);
@@ -459,6 +462,7 @@ parse_metadata (RIP_MANAGER_INFO* rmi, TRACK_INFO* ti)
 	    rc = g_regex_match (rulep->reg, query_string, 0, &match_info);
 	    if (rc == 0) {
 		/* Didn't match rule. */
+		g_match_info_free (match_info);
 		continue;
 	    }
 	    rc = g_match_info_fetch_pos (match_info, 0, &start_pos, &end_pos);
@@ -476,7 +480,7 @@ parse_metadata (RIP_MANAGER_INFO* rmi, TRACK_INFO* ti)
 	    tmp[start_pos] = 0;
 	    subst_string = g_strconcat (tmp,
 					rulep->subst, 
-					&tmp[end_pos],
+					&query_string[end_pos],
 					NULL);
 	    g_free (tmp);
 	    g_match_info_free (match_info);
@@ -492,6 +496,14 @@ parse_metadata (RIP_MANAGER_INFO* rmi, TRACK_INFO* ti)
 void
 parser_free (RIP_MANAGER_INFO* rmi)
 {
+    Parse_Rule *rulep;
+
+    if (!rmi->parse_rules) return;
+    for (rulep = rmi->parse_rules; rulep->cmd; rulep++) {
+	if (rulep->reg) g_regex_unref (rulep->reg);
+	g_free (rulep->match);
+	g_free (rulep->subst);
+    }
     free (rmi->parse_rules);
     rmi->parse_rules = 0;
 }

@@ -118,6 +118,7 @@ int main(int argc, char *argv[])
 	print_to_console("shutting down\n");
 
 	rip_manager_stop(rmi);
+	free(rmi);
 	rip_manager_cleanup();
 
 	return 0;

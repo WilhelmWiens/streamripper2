@@ -569,6 +569,7 @@ ffmpeg_find_silence (const char *input, int input_size,
 	if (read_result < 0) {
 	    if (read_result != AVERROR_EOF) {
 		result = SR_ERROR_DECODE_FAILURE;
+		goto done;
 	    }
 	    break;
 	}
@@ -617,6 +618,10 @@ ffmpeg_find_silence (const char *input, int input_size,
     if (window_start < 0) {
 	window_start = 0;
     }
+    if (search_window_ms == 0 && silence_ms == 0) {
+	split_sample = FFMIN (window_start, sample_count - 1);
+	goto position_split;
+    }
     if (search_end - window_start < window_size) {
 	window_start = 0;
 	search_end = sample_count;
@@ -626,6 +631,7 @@ ffmpeg_find_silence (const char *input, int input_size,
 	goto done;
     }
 
+    best_start = window_start;
     for (current = window_start;
 	 current <= search_end - window_size; current++) {
 	double score;
@@ -659,6 +665,7 @@ ffmpeg_find_silence (const char *input, int input_size,
 
     (void)minimum_volume;
     split_sample = best_start + window_size / 2;
+position_split:
     *position_before = sample_to_byte (
 	decoded_frames, decoded_count,
 	split_sample + padding_before_ms * best_sample_rate / 1000) - 1;
@@ -683,6 +690,7 @@ done:
 	avformat_close_input (&format);
     }
     if (io) {
+	av_freep (&io->buffer);
 	avio_context_free (&io);
     } else if (io_buffer) {
 	av_free (io_buffer);
@@ -789,6 +797,8 @@ ffmpeg_stream_open (FFmpegStream **result,
 	    if (discover_stream_from_index (
 		    stream, config, config->url, discovered)) {
 		FFmpegStreamConfig resolved = *config;
+		g_free (lower);
+		g_free (path);
 		ffmpeg_stream_close (&stream);
 		snprintf (info->source_url, sizeof (info->source_url), "%s",
 			  discovered);
@@ -884,11 +894,14 @@ ffmpeg_stream_close (FFmpegStream **stream_ptr)
 
     stream = *stream_ptr;
     if (stream->output_format) {
-	finalize_ogg_output (stream);
+	if (stream->remux_ogg) {
+	    finalize_ogg_output (stream);
+	}
 	stream->output_format->pb = NULL;
 	avformat_free_context (stream->output_format);
     }
     if (stream->output_io) {
+	av_freep (&stream->output_io->buffer);
 	avio_context_free (&stream->output_io);
     } else {
 	av_free (stream->output_io_buffer);

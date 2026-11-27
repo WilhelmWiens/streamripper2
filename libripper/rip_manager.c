@@ -113,9 +113,13 @@ rip_manager_start (RIP_MANAGER_INFO **rmip,
     }
 
     rmi = (*rmip) = (RIP_MANAGER_INFO*) malloc (sizeof(RIP_MANAGER_INFO));
+    if (!rmi) return SR_ERROR_CANT_ALLOC_MEMORY;
     memset (rmi, 0, sizeof(RIP_MANAGER_INFO));
     rmi->stream_sock.s = -1;
     rmi->stream_sock.closed = TRUE;
+    rmi->filelib_info.m_file = -1;
+    rmi->filelib_info.m_show_file = -1;
+    rmi->filelib_info.m_cue_file = -1;
     rmi->prefs = prefs;
 
     /* From select() man page:
@@ -126,6 +130,8 @@ rip_manager_start (RIP_MANAGER_INFO **rmip,
     */
     rc = pipe (rmi->abort_pipe);
     if (rc != 0) {
+	free (rmi);
+	*rmip = NULL;
 	return SR_ERROR_CREATE_PIPE_FAILED;
     }
 
@@ -135,8 +141,6 @@ rip_manager_start (RIP_MANAGER_INFO **rmip,
     rmi->write_data = 1;
 
     /* Initialize the parsing rules */
-    /* GCS FIX: parser_free() would need to be freed by the caller.  
-       But he has no cleanup routine to call! */
     init_metadata_parser (rmi, prefs->rules_file);
 
     /* Start the ripping thread */
@@ -150,24 +154,26 @@ void
 rip_manager_stop (RIP_MANAGER_INFO *rmi)
 {
     // Make sure this function isn't getting called twice
-    if (!rmi->started) {
+    if (!rmi->hthread_ripper) {
 	debug_printf ("rip_manager_stop() called while not started\n");
 	return;
     }
     
-    /* Write to pipe so ripping thread will exit select() */
-    debug_printf ("Writing to abort_pipe.\n");
-    write (rmi->abort_pipe[1], "0", 1);
+    if (rmi->started) {
+	/* Write to pipe so ripping thread will exit select() */
+	debug_printf ("Writing to abort_pipe.\n");
+	write (rmi->abort_pipe[1], "0", 1);
 
-    // Make sure the ripping started before we try to stop
-    debug_printf ("Waiting for m_started_sem...\n");
-    started_wait (rmi);
-    rmi->started = 0;
+	// Make sure the ripping started before we try to stop
+	debug_printf ("Waiting for m_started_sem...\n");
+	started_wait (rmi);
+	rmi->started = 0;
 
-    /* Causes the code running in the thread to bail */
-    if (!rmi->ffmpeg_stream) {
-	debug_printf ("Closing stream_sock...\n");
-	close_stream_input (rmi);
+	/* Causes the code running in the thread to bail */
+	if (!rmi->ffmpeg_stream) {
+	    debug_printf ("Closing stream_sock...\n");
+	    close_stream_input (rmi);
+	}
     }
 
     // blocks until everything is ok and closed
@@ -182,6 +188,9 @@ rip_manager_stop (RIP_MANAGER_INFO *rmi)
     debug_printf ("Closing abort_pipe.\n");
     close (rmi->abort_pipe[0]);
     close (rmi->abort_pipe[1]);
+    parser_free (rmi);
+    g_mutex_clear (&rmi->started_lock);
+    g_cond_clear (&rmi->started_cond);
 }
 
 
@@ -430,7 +439,7 @@ start_ripping (RIP_MANAGER_INFO* rmi)
 {
     STREAM_PREFS* prefs = rmi->prefs;
     FFmpegStreamConfig stream_config;
-    FFmpegStreamInfo stream_info;
+    FFmpegStreamInfo stream_info = { 0 };
     error_code ret;
 
     debug_printf ("start_ripping: checkpoint 1\n");

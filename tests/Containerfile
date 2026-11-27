@@ -1,0 +1,9 @@
+FROM docker.io/library/ubuntu:24.04
+
+RUN apt-get update && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        icecast2 python3
+
+COPY icecast.xml /etc/icecast2/streamripper-test.xml
+COPY icy_server.py /test/icy_server.py
+COPY fixtures/test.mp3 /test/test.mp3

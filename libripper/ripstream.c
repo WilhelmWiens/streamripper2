@@ -19,7 +19,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <arpa/inet.h>
 
 #include "srtypes.h"
 #include "cbuf2.h"
@@ -70,13 +69,6 @@ typedef struct ID3V1st
         char    comment[30];
         char    genre;
 } ID3V1Tag;
-
-typedef struct ID3V2framest {
-	char	id[4];
-	int	size;
-	char	pad[3];
-} ID3V2frame;
-
 
 /******************************************************************************
  * Public functions
@@ -456,7 +448,7 @@ find_sep (RIP_MANAGER_INFO* rmi, u_long* pos1, u_long* pos2)
 	return SR_ERROR_REQUIRED_WINDOW_EMPTY;
     }
     rw_end = rmi->cbuf2.item_count - rmi->rw_end_to_cb_end;
-    if (rw_end < 0) {
+    if (rw_end <= rw_start || (u_long)rw_end > rmi->cbuf2.item_count) {
 	return SR_ERROR_REQUIRED_WINDOW_EMPTY;
     }
 
@@ -465,13 +457,14 @@ find_sep (RIP_MANAGER_INFO* rmi, u_long* pos1, u_long* pos2)
 		    rmi->cbuf2.item_count);
 
     if (rmi->http_info.content_type != CONTENT_TYPE_MP3) {
-	sw_sil = (rw_end + rw_start) / 2;
+	sw_sil = (rw_end - rw_start) / 2;
 	debug_printf ("(not mp3) taking middle: sw_sil=%d\n", sw_sil);
 	*pos1 = rw_start + sw_sil - 1;
 	*pos2 = rw_start + sw_sil;
     } else {
 	int bufsize = rw_end - rw_start;
 	char* buf = (char*) malloc (bufsize);
+	if (!buf) return SR_ERROR_CANT_ALLOC_MEMORY;
 	ret = cbuf2_peek_rgn (&rmi->cbuf2, buf, rw_start, bufsize);
 	if (ret != SR_SUCCESS) {
 	    debug_printf ("PEEK FAILED: %d\n", ret);
@@ -481,18 +474,21 @@ find_sep (RIP_MANAGER_INFO* rmi, u_long* pos1, u_long* pos2)
 	debug_printf ("PEEK OK\n");
 
 	/* Find silence point */
-	if (rmi->ffmpeg_stream) {
+	if (sp_opt->xs == 0) {
+	    ret = ffmpeg_find_silence (buf, bufsize, rmi->rw_start_to_sw_start,
+				       0, 0, 0, 0, sp_opt->xs_min_volume,
+				       pos1, pos2);
+	} else {
 	    ret = ffmpeg_find_silence (
 		buf, bufsize, rmi->rw_start_to_sw_start,
 		sp_opt->xs_search_window_1 + sp_opt->xs_search_window_2,
 		sp_opt->xs_silence_length, sp_opt->xs_padding_1,
 		sp_opt->xs_padding_2, sp_opt->xs_min_volume, pos1, pos2);
-	} else {
-	    ret = SR_ERROR_CANT_DECODE_MP3;
 	}
+	free(buf);
+	if (ret != SR_SUCCESS) return ret;
 	*pos1 += rw_start;
 	*pos2 += rw_start;
-	free(buf);
     }
     return SR_SUCCESS;
 }
@@ -530,10 +526,13 @@ end_track_mp3 (RIP_MANAGER_INFO* rmi, u_long pos1, u_long pos2, TRACK_INFO* ti)
 	ID3V1Tag id3v1;
 	memset (&id3v1, '\000',sizeof(id3v1));
 	strncpy (id3v1.tag, "TAG", strlen("TAG"));
-	id3_string_from_utf8 (id3v1.artist, sizeof(id3v1.artist), ti->artist);
-	id3_string_from_utf8 (id3v1.songtitle, sizeof(id3v1.songtitle), ti->title);
-	id3_string_from_utf8 (id3v1.album, sizeof(id3v1.album), ti->album);
-	id3_string_from_utf8 (id3v1.year, sizeof(id3v1.year), ti->year);
+	if (id3v1_field_from_utf8 (id3v1.artist, sizeof(id3v1.artist), ti->artist) < 0 ||
+	    id3v1_field_from_utf8 (id3v1.songtitle, sizeof(id3v1.songtitle), ti->title) < 0 ||
+	    id3v1_field_from_utf8 (id3v1.album, sizeof(id3v1.album), ti->album) < 0 ||
+	    id3v1_field_from_utf8 (id3v1.year, sizeof(id3v1.year), ti->year) < 0) {
+	    ret = SR_ERROR_INVALID_METADATA;
+	    goto BAIL;
+	}
 	id3v1.genre = (char) 0xFF; // see http://www.id3.org/id3v2.3.0.html#secA
 	ret = rip_manager_put_data (rmi, (char *)&id3v1, sizeof(id3v1));
 	if (ret != SR_SUCCESS) {
@@ -555,45 +554,62 @@ end_track_mp3 (RIP_MANAGER_INFO* rmi, u_long pos1, u_long pos2, TRACK_INFO* ti)
 }
 
 #define HEADER_SIZE 1600
-// Write data to a new frame, using tag_name e.g. TPE1, and increment
-// *sent with the number of bytes written
 static error_code
-write_id3v2_frame(RIP_MANAGER_INFO* rmi, char* tag_name, char* data,
-		  int charset, int *sent)
+append_id3v2_frame (GByteArray *tag, const char *tag_name, const char *data)
 {
-    int ret;
-    int rc;
-    char bigbuf[HEADER_SIZE] = "";
-    ID3V2frame id3v2frame;
-    unsigned long int framesize = 0;
+    char text[HEADER_SIZE];
+    guint8 frame[11] = { 0 };
+    guint32 size;
+    int length = id3_string_from_utf8 (text, sizeof (text), data);
 
-    memset(&id3v2frame, '\000', sizeof(id3v2frame));
-    strncpy(id3v2frame.id, tag_name, 4);
-    id3v2frame.pad[2] = charset;
-    rc = id3_string_from_utf8 (bigbuf, HEADER_SIZE, data);
-    framesize = htonl (rc+1);
-    ret = rip_manager_put_data (rmi, (char *)&(id3v2frame.id), 4);
-    if (ret != SR_SUCCESS) return ret;
-    *sent += 4;
-    ret = rip_manager_put_data (rmi, (char *)&(framesize),
-                                sizeof(framesize));
-    if (ret != SR_SUCCESS) return ret;
-    *sent += sizeof(framesize);
-    ret = rip_manager_put_data (rmi, (char *)&(id3v2frame.pad), 3);
-    if (ret != SR_SUCCESS) return ret;
-    *sent += 3;
-    ret = rip_manager_put_data (rmi, bigbuf, rc);
-    if (ret != SR_SUCCESS) return ret;
-    *sent += rc;
-
+    if (length < 0) return SR_ERROR_INVALID_METADATA;
+    size = GUINT32_TO_BE ((guint32)length + 1);
+    memcpy (frame, tag_name, 4);
+    memcpy (frame + 4, &size, sizeof (size));
+    frame[10] = 1;
+    g_byte_array_append (tag, frame, sizeof (frame));
+    g_byte_array_append (tag, (const guint8 *)text, length);
     return SR_SUCCESS;
+}
+
+static error_code
+write_id3v2_tag (RIP_MANAGER_INFO *rmi, TRACK_INFO *ti)
+{
+    GByteArray *tag = g_byte_array_new ();
+    guint8 header[10] = { 'I', 'D', '3', 3, 0, 0, 0, 0, 0, 0 };
+    char padding[HEADER_SIZE] = { 0 };
+    guint size;
+    int i, ret;
+
+    ret = append_id3v2_frame (tag, "TPE1", ti->artist);
+    if (ret != SR_SUCCESS) goto done;
+    ret = append_id3v2_frame (tag, "TIT2", ti->title);
+    if (ret != SR_SUCCESS) goto done;
+    ret = append_id3v2_frame (tag, "TENC", "Ripped with Streamripper");
+    if (ret != SR_SUCCESS) goto done;
+    ret = append_id3v2_frame (tag, "TALB", ti->album);
+    if (ret != SR_SUCCESS) goto done;
+    ret = append_id3v2_frame (tag, "TRCK", ti->track_a);
+    if (ret != SR_SUCCESS) goto done;
+    ret = append_id3v2_frame (tag, "TYER", ti->year);
+    if (ret != SR_SUCCESS) goto done;
+
+    size = MAX ((guint)HEADER_SIZE, tag->len);
+    for (i = 0; i < 4; i++) header[6 + i] = (size >> ((3 - i) * 7)) & 0x7f;
+    ret = rip_manager_put_data (rmi, (char *)header, sizeof (header));
+    if (ret != SR_SUCCESS) goto done;
+    ret = rip_manager_put_data (rmi, (char *)tag->data, tag->len);
+    if (ret != SR_SUCCESS) goto done;
+    ret = rip_manager_put_data (rmi, padding, size - tag->len);
+done:
+    g_byte_array_unref (tag);
+    return ret;
 }
 
 static error_code
 start_track_mp3 (RIP_MANAGER_INFO* rmi, TRACK_INFO* ti)
 {
     int ret;
-    int i;
     unsigned int secs;
 
     debug_printf ("calling rip_manager_start_track(#2)\n");
@@ -611,51 +627,7 @@ start_track_mp3 (RIP_MANAGER_INFO* rmi, TRACK_INFO* ti)
 
     /* Oddsock's ID3 stuff, (oddsock@oddsock.org) */
     if (GET_ADD_ID3V2(rmi->prefs->flags)) {
-	char bigbuf[HEADER_SIZE] = "";
-	int header_size = HEADER_SIZE;
-	char header1[6] = "ID3\x03\0\0";
-	int sent = 0;
-	int id3_charset;
-
-	memset(bigbuf, '\000', sizeof(bigbuf));
-
-	/* Write header */
-	ret = rip_manager_put_data (rmi, header1, 6);
-	if (ret != SR_SUCCESS) return ret;
-	for (i = 0; i < 4; i++) {
-	    char x = (header_size >> (3-i)*7) & 0x7F;
-	    ret = rip_manager_put_data (rmi, (char *)&x, 1);
-	    if (ret != SR_SUCCESS) return ret;
-	}
-
-	/* ID3 V2.3 text frames are UTF-16 with BOM (encoding byte 1) */
-	id3_charset = 1;
-
-	/* Lead performer */
-        ret = write_id3v2_frame(rmi, "TPE1", ti->artist, id3_charset, &sent);
-
-        /* Title */
-        ret = write_id3v2_frame(rmi, "TIT2", ti->title, id3_charset, &sent);
-
-        /* Encoded by */
-        ret = write_id3v2_frame(rmi, "TENC",
-				"Ripped with Streamripper", 
-				id3_charset, &sent);
-	
-        /* Album */
-        ret = write_id3v2_frame(rmi, "TALB", ti->album, id3_charset, &sent);
-
-        /* Track */
-        ret = write_id3v2_frame(rmi, "TRCK", ti->track_a, id3_charset, &sent);
-
-        /* Year */
-        ret = write_id3v2_frame(rmi, "TYER", ti->year, id3_charset, &sent);
-
-	/* Zero out padding */
-	memset (bigbuf, '\000', sizeof(bigbuf));
-
-	/* Pad up to header_size */
-	ret = rip_manager_put_data (rmi, bigbuf, HEADER_SIZE-sent);
+	ret = write_id3v2_tag (rmi, ti);
 	if (ret != SR_SUCCESS) return ret;
     }
 
@@ -875,10 +847,7 @@ compute_cbuf2_size (RIP_MANAGER_INFO* rmi,
     rmi->mic_to_cb_end = mic_to_cb_end;
     rmi->rw_start_to_cb_end = mic_to_cb_end * meta_interval - mic_to_rw_start;
     rmi->rw_end_to_cb_end = mic_to_cb_end * meta_interval - mic_to_rw_end;
-    rmi->rw_start_to_sw_start = xs_padding_1 - xs_silence_length / 2;
-    if (rmi->rw_start_to_sw_start < 0) {
-	rmi->rw_start_to_sw_start = 0;
-    }
+    rmi->rw_start_to_sw_start = (mic_to_sw_start - mic_to_rw_start) * 8 / bitrate;
     debug_printf ("m_mic_to_cb_end: %d\n", rmi->mic_to_cb_end);
     debug_printf ("m_rw_start_to_cb_end: %d\n", rmi->rw_start_to_cb_end);
     debug_printf ("m_rw_end_to_cb_end: %d\n", rmi->rw_end_to_cb_end);

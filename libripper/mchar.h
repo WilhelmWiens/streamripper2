@@ -12,6 +12,8 @@ void sr_strncpy(char* dst, char* src, int n);
 void sr_set_locale (void);
 
 int utf8_copy (gchar* dst, const gchar* src, int dst_size);
-int id3_string_from_utf8 (char* c, int clen, gchar* m);
+int id3_string_from_utf8 (char* c, int clen, const gchar* m);
+int id3v1_string_from_utf8 (char* dst, int dst_size, const gchar* src);
+int id3v1_field_from_utf8 (char* dst, int dst_size, const gchar* src);
 
 #endif /*__MCHAR_H__*/

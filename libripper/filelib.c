@@ -264,26 +264,20 @@ filelib_write_cue (RIP_MANAGER_INFO* rmi, TRACK_INFO* ti, int secs)
 {
     FILELIB_INFO* fli = &rmi->filelib_info;
     int rc;
-    char buf1[MAX_TRACK_LEN];
-    char buf2[MAX_TRACK_LEN];
+    gchar *title, *artist, *text;
 
     if (!fli->m_do_show) return SR_SUCCESS;
-    if (!fli->m_cue_file) return SR_SUCCESS;
-
-    rc = snprintf (buf2, MAX_TRACK_LEN, "  TRACK %02d AUDIO\n", 
-		   fli->m_track_no++);
-    filelib_write (fli->m_cue_file, buf2, rc);
-    id3_string_from_utf8 (buf1, MAX_TRACK_LEN, ti->title);
-    rc = snprintf (buf2, MAX_TRACK_LEN, "    TITLE \"%s\"\n", buf1);
-    filelib_write (fli->m_cue_file, buf2, rc);
-    id3_string_from_utf8 (buf1, MAX_TRACK_LEN, ti->artist);
-    rc = snprintf (buf2, MAX_TRACK_LEN, "    PERFORMER \"%s\"\n", buf1);
-    filelib_write (fli->m_cue_file, buf2, rc);
-    rc = snprintf (buf2, MAX_TRACK_LEN, "    INDEX 01 %02d:%02d:00\n", 
-		   secs / 60, secs % 60);
-    filelib_write (fli->m_cue_file, buf2, rc);
-
-    return SR_SUCCESS;
+    title = g_utf8_make_valid (ti->title, -1);
+    artist = g_utf8_make_valid (ti->artist, -1);
+    text = g_strdup_printf ("  TRACK %02d AUDIO\n    TITLE \"%s\"\n"
+			    "    PERFORMER \"%s\"\n    INDEX 01 %02d:%02d:00\n",
+			    fli->m_track_no, title, artist, secs / 60, secs % 60);
+    rc = filelib_write (fli->m_cue_file, text, strlen (text));
+    if (rc == SR_SUCCESS) fli->m_track_no++;
+    g_free (text);
+    g_free (artist);
+    g_free (title);
+    return rc;
 }
 
 error_code
@@ -951,13 +945,14 @@ filelib_open_for_write (RIP_MANAGER_INFO* rmi, int* fp, gchar* filename)
 static error_code
 filelib_write (int fp, char *buf, u_long size)
 {
-    if (!fp) {
-	debug_printf("filelib_write: fp = 0\n");
-	return SR_ERROR_CANT_WRITE_TO_FILE;
+    if (fp < 0) return SR_ERROR_CANT_WRITE_TO_FILE;
+    while (size > 0) {
+	ssize_t written = write (fp, buf, size);
+	if (written < 0 && errno == EINTR) continue;
+	if (written <= 0) return SR_ERROR_CANT_WRITE_TO_FILE;
+	buf += written;
+	size -= written;
     }
-    if (write(fp, buf, size) == -1)
-		return SR_ERROR_CANT_WRITE_TO_FILE;
-
     return SR_SUCCESS;
 }
 

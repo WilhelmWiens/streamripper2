@@ -508,15 +508,10 @@ http_parse_sc_header (const char *url, char *header, SR_HTTP_HEADER *info)
     trim(info->server);
 
     //get the meta interval
-    start = (char*) strstr (header, "icy-metaint:");
-    if (start) {
-        sscanf (start, "icy-metaint:%i", &info->meta_interval);
-        if (info->meta_interval < 1) {
-	    info->meta_interval = NO_META_INTERVAL;
-        }
-    } else {
-        info->meta_interval = NO_META_INTERVAL;
-    }
+    rc = extract_header_value (header, stempbr, "icy-metaint:", sizeof (stempbr));
+    if (!rc || sscanf (stempbr, "%i", &info->meta_interval) != 1
+	|| info->meta_interval < 1)
+	info->meta_interval = NO_META_INTERVAL;
 
     return SR_SUCCESS;
 }

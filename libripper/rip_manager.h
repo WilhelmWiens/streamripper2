@@ -80,6 +80,7 @@
 char *rip_manager_get_error_str(int code);
 void set_rip_manager_options_defaults (STREAM_PREFS *m_opt);
 void rip_manager_init (void);
+/* After a successful start, stop and free the returned rmi, even after RM_DONE. */
 error_code rip_manager_start (RIP_MANAGER_INFO **rmi, STREAM_PREFS *prefs,
 			      RIP_MANAGER_CALLBACK status_callback);
 void rip_manager_stop (RIP_MANAGER_INFO *rmi);

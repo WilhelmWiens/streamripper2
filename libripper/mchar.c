@@ -152,164 +152,6 @@ sr_strncpy (char* dst, char* src, int n)
 /*****************************************************************************
  * These functions ARE mchar related
  *****************************************************************************/
-void
-gmem_concat
-(
- gchar** base_mem,          /* In/Out: The memory to be concatenated to */
- gsize base_bytes,          /* Input: Size of base memory (in bytes) */
- char* concat_mem,	    /* Input: The memory to concatenate */
- gsize concat_bytes	    /* Input: Size of concat_mem (in bytes) */
- )
-{
-    *base_mem = g_realloc (*base_mem, base_bytes + concat_bytes);
-    memcpy (*base_mem + base_bytes, concat_mem, concat_bytes);
-}
-
-/* Convert a string, replacing unconvertable characters.
-   Returns a gchar* string, which must be freed by caller using g_free. */
-void
-convert_string_with_replacement
-(
- gchar** output_string,     /* Output: The converted string */
- gsize* output_bytes,       /* Output: Size of output string (in bytes) */
- char* input_string,	    /* Input: String to convert */
- gsize input_bytes,	    /* Input: Length of input string (in bytes) */
- char* from_codeset,	    /* Input: Codeset of input string */
- char* to_codeset,	    /* Input: Codeset of output string */
- char* repl		    /* Input: Replacement character (zero terminated,
-			       in utf-8) */
- )
-{
-    GIConv giconv;
-    gsize cur = 0;              /* Current byte to convert */
-    GError *error = 0;
-    gsize bytes_to_convert = input_bytes;
-    int need_repl = 1;
-    gsize br, bw;
-    gchar* repl_string;
-    gsize repl_bytes;
-
-    *output_string = 0;
-    *output_bytes = 0;
-
-    giconv = g_iconv_open (to_codeset, from_codeset);
-    if (giconv == (GIConv) -1) {
-	/* Not sure why this would happen */
-	debug_printf ("g_iconv_open returned zero\n");
-	return;
-    }
-
-    /* Convert replacement character from UTF-8 to to_codeset */
-    repl_string = g_convert (repl, strlen (repl), 
-			     to_codeset, "UTF-8", 
-			     &br, &bw, &error);
-    if (repl_string && br == strlen (repl)) {
-	repl_bytes = bw;
-    } else {
-	repl_bytes = 0;
-	if (repl_string) {
-	    g_free (repl_string);
-	}
-    }
-
-    while (cur < input_bytes) {
-	gchar* os;
-	int drop_byte = 0;    /* Should we drop a byte? */
-
-	br = 0;
-	os = g_convert_with_iconv (&input_string[cur], bytes_to_convert, 
-				   giconv, &br, &bw, &error);
-	debug_printf ("cur=%d, btc=%d, br=%d, bw=%d (b1=0x%02x)\n", 
-		      cur, bytes_to_convert, br, bw, input_string[cur]);
-
-	/* If the conversion was unsuccessful, usually it means that 
-	   either the input byte doesn't belong to the from_codeset, 
-	   or the code point doesn't belong to the to_codeset.
-	*/
-	if (error) {
-	    /* There could be a partial output -- the specs aren't clear 
-	       about this.  Better free it just in case. */
-	    if (os) {
-		g_free (os);
-	    }
-	    switch (error->code) {
-	    case G_CONVERT_ERROR_ILLEGAL_SEQUENCE:
-	    case G_CONVERT_ERROR_FAILED:
-	    case G_CONVERT_ERROR_PARTIAL_INPUT:
-		debug_printf ("g_convert_with_iconv returned error: %d (%s)\n",
-			      error->code, error->message);
-		break;
-	    case G_CONVERT_ERROR_NO_CONVERSION:
-	    default:
-		/* This shouldn't happen, as GNU inconv guarantees 
-		   conversion to/from UTF-8. */
-		debug_printf ("g_convert_with_iconv returned error: %d (%s)\n",
-			      error->code, error->message);
-		g_error_free (error);
-		g_free (repl_string);
-		return;
-	    }
-	    /* How many bytes to try next time? */
-	    switch (bytes_to_convert) {
-	    case 4:
-	    case 3:
-	    case 2:
-		bytes_to_convert --;
-		break;
-	    case 1:
-		/* Crapped out.  Drop current byte, and add "?" to string. */
-		drop_byte = 1;
-		break;
-	    default:
-		/* Best guess based on br value returned from iconv */
-		if (br < bytes_to_convert && br > 0) {
-		    bytes_to_convert = br;
-		} else {
-		    bytes_to_convert = 4;
-		}
-	    }
-	    g_error_free (error);
-	    error = 0;
-	} else {
-	    if (br == 0) {
-		/* glib 2.16.5 (and probably other versions) doesn't properly 
-		   return G_CONVERT_ERROR_PARTIAL_INPUT with partially 
-		   translated characters.  We'll detect this condition 
-		   when there is no error, but br is 0.	*/
-		drop_byte = 1;
-	    } else {
-		/* A successful conversion. */
-		debug_printf ("Successful conversion: %d bytes read\n", br);
-		gmem_concat (output_string, *output_bytes, os, bw);
-		g_free (os);
-		cur += br;
-		bytes_to_convert = input_bytes - cur;
-		*output_bytes += bw;
-		need_repl = 1;
-	    }
-	}
-
-	/* drop_byte will be true if a conversion failure happened.  
-	   Drop current byte from input, and append replacement 
-	   character into output.  But only append a single replacement 
-	   character for each group of dropped bytes. */
-	if (drop_byte) {
-	    cur ++;
-	    bytes_to_convert = input_bytes - cur;
-	    if (need_repl) {
-		gmem_concat (output_string, *output_bytes, repl, repl_bytes);
-		*output_bytes += repl_bytes;
-		need_repl = 0;
-	    }
-	}
-    }
-    g_free (repl_string);
-    g_iconv_close (giconv);
-    debug_printf ("convert_string_with_replacement |%s| -> |%s| (%s -> %s)\n",
-		  input_string, *output_string, from_codeset, to_codeset);
-    return;
-}
-
 /* Copy UTF-8 src into dst, which has room for dst_size bytes. The copy
    never ends inside a character, and invalid bytes are replaced.
    Returns the number of bytes copied, not including the null character. */
@@ -326,9 +168,7 @@ utf8_copy (gchar* dst, const gchar* src, int dst_size)
     valid = g_utf8_make_valid (src, -1);
     len = strlen (valid);
     if (len >= dst_size) {
-	len = dst_size - 1;
-	/* Back up to the start of the character that would be cut */
-	while (len > 0 && (valid[len] & 0xC0) == 0x80) len--;
+	len = g_utf8_find_prev_char (valid, valid + dst_size) - valid;
     }
     memcpy (dst, valid, len);
     dst[len] = 0;
@@ -336,33 +176,78 @@ utf8_copy (gchar* dst, const gchar* src, int dst_size)
     return len;
 }
 
-/* Convert UTF-8 m to the UTF-16 used for ID3 tags.
-   Returns the number of bytes written, not including the null character. */
+/* Return the UTF-16 byte count including BOM and terminator, or -1 on error. */
 int
-id3_string_from_utf8 (char* c, int clen, gchar* m)
+id3_string_from_utf8 (char* c, int clen, const gchar* m)
 {
-    gchar* cstring;
-    gsize cstring_len;
+    gchar *valid, *end, *converted;
+    gsize length;
+    GError *error = NULL;
 
-    if (clen <= 0) return 0;
-    *c = 0;
-    if (!m) return 0;
+    if (!c || clen < 4) return -1;
+    valid = g_utf8_make_valid (m ? m : "", -1);
+    end = valid + strlen (valid);
+    for (;;) {
+	converted = g_convert (valid, end - valid, "UTF-16LE", "UTF-8",
+			       NULL, &length, &error);
+	if (!converted) {
+	    debug_printf ("ID3v2 conversion failed: %s\n", error->message);
+	    g_error_free (error);
+	    g_free (valid);
+	    return -1;
+	}
+	if (length + 4 <= (gsize)clen) break;
+	g_free (converted);
+	if (end == valid) {
+	    g_free (valid);
+	    return -1;
+	}
+	end = (gchar *)g_utf8_find_prev_char (valid, end);
+    }
+    c[0] = (char)0xff;
+    c[1] = (char)0xfe;
+    memcpy (c + 2, converted, length);
+    c[length + 2] = c[length + 3] = 0;
+    g_free (converted);
+    g_free (valid);
+    return length + 4;
+}
 
-    convert_string_with_replacement (&cstring, &cstring_len,
-				     m, strlen(m) + 1,
-				     "UTF-8", "UTF-16", "?");
-    if (!cstring) {
-	debug_printf ("Error converting id3_string_from_utf8\n");
-	return 0;
+/* Convert UTF-8 to the ISO-8859-1 text encoding used by ID3v1. */
+int
+id3v1_field_from_utf8 (char* dst, int dst_size, const gchar* src)
+{
+    gchar *converted, *valid;
+    gsize converted_len;
+    GError *error = NULL;
+
+    if (!dst || dst_size <= 0) return -1;
+    memset (dst, 0, dst_size);
+    valid = g_utf8_make_valid (src ? src : "", -1);
+    converted = g_convert_with_fallback (valid, -1, "ISO-8859-1", "UTF-8",
+					 "?", NULL, &converted_len, &error);
+    g_free (valid);
+    if (!converted) {
+	debug_printf ("ID3v1 conversion failed: %s\n", error->message);
+	g_error_free (error);
+	return -1;
     }
-    /* GCS FIX: truncation can chop multibyte string */
-    if (cstring_len >= clen) {
-	cstring_len = clen - 1;
-    }
-    memcpy (c, cstring, cstring_len);
-    c[cstring_len] = 0;
-    g_free (cstring);
-    return cstring_len;
+    if (converted_len > (gsize)dst_size) converted_len = dst_size;
+    memcpy (dst, converted, converted_len);
+    g_free (converted);
+    return converted_len;
+}
+
+int
+id3v1_string_from_utf8 (char* dst, int dst_size, const gchar* src)
+{
+    int length;
+
+    if (!dst || dst_size <= 0) return -1;
+    dst[dst_size - 1] = 0;
+    if (dst_size == 1) return 0;
+    length = id3v1_field_from_utf8 (dst, dst_size - 1, src);
+    return length;
 }
 
 void

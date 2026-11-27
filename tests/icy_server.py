@@ -1,6 +1,7 @@
 import http.server
 import pathlib
 import sys
+import time
 
 
 class IcyHandler(http.server.BaseHTTPRequestHandler):
@@ -22,20 +23,22 @@ class IcyHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.end_headers()
 
-        titles = ("First track", "Second track")
-        stream_audio = audio * 100
+        titles = ("König - Erstes Lied", "König - Zweites Lied",
+                  "König - Drittes Lied")
+        stream_audio = audio * 500
         index = 0
         try:
             for offset in range(0, len(stream_audio), interval):
                 chunk = stream_audio[offset:offset + interval]
                 self.wfile.write(chunk)
-                title = titles[0] if index < 4 else titles[1]
+                title = titles[min(index // 40, len(titles) - 1)]
                 metadata = f"StreamTitle='{title}';".encode()
                 blocks = (len(metadata) + 15) // 16
                 self.wfile.write(bytes((blocks,)))
                 self.wfile.write(metadata.ljust(blocks * 16, b"\0"))
                 self.wfile.flush()
                 index += 1
+                time.sleep(0.002)
         except (BrokenPipeError, ConnectionResetError):
             pass
         self.close_connection = True
@@ -44,7 +47,9 @@ class IcyHandler(http.server.BaseHTTPRequestHandler):
         pass
 
 
-server = http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), IcyHandler)
+server = http.server.HTTPServer((sys.argv[3] if len(sys.argv) > 3 else "127.0.0.1",
+                                 int(sys.argv[1])), IcyHandler)
+print(server.server_port, flush=True)
 server.handle_request()
 server.handle_request()
 server.server_close()

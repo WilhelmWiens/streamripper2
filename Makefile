@@ -6,22 +6,25 @@ $(error Development packages for $(PKGS) are required)
 endif
 
 PREFIX ?= /usr/local
-BUILD = build
+BUILD ?= build
+PROGRAM ?= streamripper
 
 CC ?= gcc
 CFLAGS ?= -g -O2
 CFLAGS += -Wall -Wextra -MMD -MP -Ilibripper $(shell $(PKG_CONFIG) --cflags $(PKGS))
+CFLAGS += $(EXTRA_CFLAGS)
+LDFLAGS += $(EXTRA_LDFLAGS)
 LDLIBS = $(shell $(PKG_CONFIG) --libs $(PKGS)) -lm -pthread
 
 LIB_SRCS = $(wildcard libripper/*.c)
 LIB_OBJS = $(LIB_SRCS:libripper/%.c=$(BUILD)/%.o)
 LIB = $(BUILD)/libripper.a
 
-.PHONY: all test install clean
+.PHONY: all test test-e2e coverage install clean
 
-all: streamripper
+all: $(PROGRAM)
 
-streamripper: $(BUILD)/streamripper.o $(LIB)
+$(PROGRAM): $(BUILD)/streamripper.o $(LIB)
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 $(LIB): $(LIB_OBJS)
@@ -36,8 +39,31 @@ $(BUILD)/streamripper.o: console/streamripper.c | $(BUILD)
 $(BUILD):
 	mkdir -p $@
 
-test: streamripper
-	$(MAKE) -C tests test
+test: $(PROGRAM)
+	$(MAKE) -C tests test LIBRIPPER_PATH=../$(BUILD) STREAMRIPPER=../$(PROGRAM)
+
+test-e2e: $(PROGRAM)
+	$(MAKE) -C tests test-e2e STREAMRIPPER=../$(PROGRAM)
+
+coverage:
+	$(MAKE) BUILD=build/coverage PROGRAM=build/coverage/streamripper \
+		EXTRA_CFLAGS="--coverage -O0" EXTRA_LDFLAGS="--coverage" all
+	lcov --zerocounters --directory build/coverage
+	lcov --capture --initial --branch-coverage --directory build/coverage \
+		--include '*/libripper/*.c' --include '*/console/*.c' \
+		--output-file build/coverage/baseline.info
+	$(MAKE) -C tests test LIBRIPPER_PATH=../build/coverage \
+		STREAMRIPPER=../build/coverage/streamripper TEST_BUILD=../build/coverage/tests \
+		EXTRA_CFLAGS="--coverage -O0" EXTRA_LDFLAGS="--coverage"
+	lcov --capture --branch-coverage --directory build/coverage \
+		--include '*/libripper/*.c' --include '*/console/*.c' \
+		--output-file build/coverage/run.info
+	lcov --add-tracefile build/coverage/baseline.info \
+		--add-tracefile build/coverage/run.info --branch-coverage \
+		--output-file build/coverage/coverage.info
+	genhtml --branch-coverage --output-directory build/coverage/html build/coverage/coverage.info
+	lcov --summary build/coverage/coverage.info --branch-coverage
+	awk -f tests/coverage_gate.awk build/coverage/coverage.info
 
 install: streamripper
 	install -D -m 755 streamripper $(DESTDIR)$(PREFIX)/bin/streamripper

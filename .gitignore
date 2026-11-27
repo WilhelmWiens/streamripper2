@@ -3,3 +3,6 @@ build/
 gcs.txt
 tests/fixtures/
 tests/ffmpeg_stream_test
+tests/encoding_test
+tests/core_test
+**/__pycache__/
