@@ -41,40 +41,37 @@ enum PrefsVersion {
     PREFS_VERSION_1_64_5
 };
 
-static const char* prefs_version_strings[] = {
-    "",		         /* None = "1.63-beta-2" */
-    "1.63-beta-8",       /* Change dropcount from 0 to 1 */
-    "1.63.4",            /* Change overwrite from larger to version */
-    "1.64.5",            /* Change localost from localhost to 127.0.0.1
-			    Change id3 codeset to UTF-16
-			    Change metadata and relay codesets from UTF-8 
-			    to iso-8859-1
-			    Change splitpoint padding from 300 to 0. */
-    0
-};
+static const char *prefs_version_strings[] = {
+    "",            /* None = "1.63-beta-2" */
+    "1.63-beta-8", /* Change dropcount from 0 to 1 */
+    "1.63.4",      /* Change overwrite from larger to version */
+    "1.64.5",      /* Change localost from localhost to 127.0.0.1
+          Change id3 codeset to UTF-16
+          Change metadata and relay codesets from UTF-8
+          to iso-8859-1
+          Change splitpoint padding from 300 to 0. */
+    0};
 
 /* Preference file versions */
 #define PREFS_VERSION_CURRENT "1.64.5"
 
-
 /******************************************************************************
  * Private function protoypes
  *****************************************************************************/
-static enum PrefsVersion string_to_prefs_version (char* str);
-static gchar* prefs_get_config_dir (void);
-static void prefs_get_global_defaults (GLOBAL_PREFS* global_prefs);
+static enum PrefsVersion string_to_prefs_version(char *str);
+static gchar *prefs_get_config_dir(void);
+static void prefs_get_global_defaults(GLOBAL_PREFS *global_prefs);
 
-static void prefs_get_stream_defaults (STREAM_PREFS* prefs);
-static void prefs_get_stream_prefs_keyfile (STREAM_PREFS* prefs, char* group);
-static void prefs_set_stream_prefs_keyfile (STREAM_PREFS* prefs, 
-					    STREAM_PREFS* default_prefs, 
-					    char* group);
+static void prefs_get_stream_defaults(STREAM_PREFS *prefs);
+static void prefs_get_stream_prefs_keyfile(STREAM_PREFS *prefs, char *group);
+static void prefs_set_stream_prefs_keyfile(STREAM_PREFS *prefs, STREAM_PREFS *default_prefs,
+                                           char *group);
 
-static int prefs_get_string (char* dest, gsize dest_size, char* group, char* key);
-static int prefs_get_int (int *dest, char *group, char *key);
-static int prefs_get_ulong (u_long *dest, char *group, char *key);
-static void prefs_set_string (char* group, char* key, char* value);
-static void prefs_set_integer (char* group, char* key, gint value);
+static int prefs_get_string(char *dest, gsize dest_size, char *group, char *key);
+static int prefs_get_int(int *dest, char *group, char *key);
+static int prefs_get_ulong(u_long *dest, char *group, char *key);
+static void prefs_set_string(char *group, char *key, char *value);
+static void prefs_set_integer(char *group, char *key, gint value);
 
 /******************************************************************************
  * Private Vars
@@ -83,327 +80,280 @@ static void prefs_set_integer (char* group, char* key, gint value);
 /******************************************************************************
  * Public functions
  *****************************************************************************/
-/* Return 0 if the user doesn't have a preference file yet, 
+/* Return 0 if the user doesn't have a preference file yet,
    and non-zero if he does. */
-int
-prefs_load (void)
-{
+int prefs_load(void) {
     gboolean rc;
     GKeyFileFlags flags;
     GError *error = NULL;
-    gchar* prefs_dir;
-    gchar* prefs_fn;
+    gchar *prefs_dir;
+    gchar *prefs_fn;
     GLOBAL_PREFS global_prefs;
 
-    prefs_dir = prefs_get_config_dir ();
-    prefs_fn = g_build_filename (prefs_dir,
-				 "streamripper.ini",
-				 NULL);
-    debug_printf ("prefs_fn [utf8] = %s\n", prefs_fn);
+    prefs_dir = prefs_get_config_dir();
+    prefs_fn = g_build_filename(prefs_dir, "streamripper.ini", NULL);
+    debug_printf("prefs_fn [utf8] = %s\n", prefs_fn);
 
     if (!m_key_file) {
-	debug_printf ("Trying g_key_file_new()...\n");
-	m_key_file = g_key_file_new ();
-	if (!m_key_file) {
-	    debug_printf ("Error creating key file with g_key_file_new()\n");
-	}
+        debug_printf("Trying g_key_file_new()...\n");
+        m_key_file = g_key_file_new();
+        if (!m_key_file) {
+            debug_printf("Error creating key file with g_key_file_new()\n");
+        }
     }
     flags = G_KEY_FILE_KEEP_COMMENTS | G_KEY_FILE_KEEP_TRANSLATIONS;
-    rc = g_key_file_load_from_file (m_key_file, prefs_fn,
-				    flags, &error);
-    debug_printf ("g_key_file_load_from_file returned %d\n", rc);
+    rc = g_key_file_load_from_file(m_key_file, prefs_fn, flags, &error);
+    debug_printf("g_key_file_load_from_file returned %d\n", rc);
     if (error) {
-	debug_printf ("Error with g_key_file_load_from_data: %s\n",
-		error->message);
-	g_error_free (error);
+        debug_printf("Error with g_key_file_load_from_data: %s\n", error->message);
+        g_error_free(error);
     }
 
     /* Make sure a full set of global preferences are created in keyfile */
-    prefs_get_global_prefs (&global_prefs);
-    prefs_set_global_prefs (&global_prefs);
+    prefs_get_global_prefs(&global_prefs);
+    prefs_set_global_prefs(&global_prefs);
 
     /* Silently update preferences on version change */
     if (rc) {
-	int rc1;
-	int padding;
-	u_long tmp_u_long;
-	char overwrite_str[128];
+        int rc1;
+        int padding;
+        u_long tmp_u_long;
+        char overwrite_str[128];
 
-	debug_printf ("Updating prefs %d\n", 
-		      string_to_prefs_version (global_prefs.version));
-	switch (string_to_prefs_version (global_prefs.version)) {
-	case PREFS_VERSION_1_63_BETA_2:
-	    /* Silently update dropcount */
-	    rc1 = prefs_get_ulong (&tmp_u_long, "stream defaults", "dropcount");
-	    if (!rc1 || tmp_u_long == 0) {
-		prefs_set_integer ("stream defaults", "dropcount", 1);
-	    }
-	    /* Fall through */
-	case PREFS_VERSION_1_63_BETA_8:
-	    /* Silently update overwrite behavior */
-	    rc1 = prefs_get_string (overwrite_str, 128, "stream defaults",
-				   "over_write_complete");
-	    if (!rc1 || !strcmp (overwrite_str, "larger")) {
-		prefs_set_string ("stream defaults", "over_write_complete", 
-				  "version");
-	    }
-	    /* Fall through */
-	case PREFS_VERSION_1_63_4:
-	    /* Silently update padding */
-	    rc1 = prefs_get_int (&padding, "stream defaults", "xs_padding_1");
-	    if (!rc1 || padding == 300) {
-		prefs_set_integer ("stream defaults", "xs_padding_1", 0);
-	    }
-	    rc1 = prefs_get_int (&padding, "stream defaults", "xs_padding_2");
-	    if (!rc1 || padding == 300) {
-		prefs_set_integer ("stream defaults", "xs_padding_2", 0);
-	    }
-	    
-	    /* Silently update keep_incomplete */
-	    prefs_set_integer ("stream defaults", "keep_incomplete", 1);
+        debug_printf("Updating prefs %d\n", string_to_prefs_version(global_prefs.version));
+        switch (string_to_prefs_version(global_prefs.version)) {
+        case PREFS_VERSION_1_63_BETA_2:
+            /* Silently update dropcount */
+            rc1 = prefs_get_ulong(&tmp_u_long, "stream defaults", "dropcount");
+            if (!rc1 || tmp_u_long == 0) {
+                prefs_set_integer("stream defaults", "dropcount", 1);
+            }
+            /* Fall through */
+        case PREFS_VERSION_1_63_BETA_8:
+            /* Silently update overwrite behavior */
+            rc1 = prefs_get_string(overwrite_str, 128, "stream defaults", "over_write_complete");
+            if (!rc1 || !strcmp(overwrite_str, "larger")) {
+                prefs_set_string("stream defaults", "over_write_complete", "version");
+            }
+            /* Fall through */
+        case PREFS_VERSION_1_63_4:
+            /* Silently update padding */
+            rc1 = prefs_get_int(&padding, "stream defaults", "xs_padding_1");
+            if (!rc1 || padding == 300) {
+                prefs_set_integer("stream defaults", "xs_padding_1", 0);
+            }
+            rc1 = prefs_get_int(&padding, "stream defaults", "xs_padding_2");
+            if (!rc1 || padding == 300) {
+                prefs_set_integer("stream defaults", "xs_padding_2", 0);
+            }
 
-	    /* Fall through */
-	case PREFS_VERSION_1_64_5:
-	default:
-	    /* Prefs version is up to date -- do nothing */
-	    break;
-	}
+            /* Silently update keep_incomplete */
+            prefs_set_integer("stream defaults", "keep_incomplete", 1);
+
+            /* Fall through */
+        case PREFS_VERSION_1_64_5:
+        default:
+            /* Prefs version is up to date -- do nothing */
+            break;
+        }
     }
 
     /* Update to current version */
-    prefs_set_string ("sripper", "version", PREFS_VERSION_CURRENT);
+    prefs_set_string("sripper", "version", PREFS_VERSION_CURRENT);
 
-    g_free (prefs_fn);
-    g_free (prefs_dir);
-    return (int) rc;
+    g_free(prefs_fn);
+    g_free(prefs_dir);
+    return (int)rc;
 }
 
-void
-prefs_save (void)
-{
-    FILE* fp;
+void prefs_save(void) {
+    FILE *fp;
     GError *error = NULL;
-    gchar* prefs_dir;
-    gchar* prefs_fn;
-    gchar* keyfile_contents;
+    gchar *prefs_dir;
+    gchar *prefs_fn;
+    gchar *keyfile_contents;
     gsize keyfile_contents_len;
 
-    debug_printf ("Saving preferences.\n");
-    prefs_dir = prefs_get_config_dir ();
-    if (g_mkdir_with_parents (prefs_dir, 0755)) {
-	debug_printf ("Couldn't make config dir: %s\n", prefs_dir);
-	g_free (prefs_dir);
-	return;
+    debug_printf("Saving preferences.\n");
+    prefs_dir = prefs_get_config_dir();
+    if (g_mkdir_with_parents(prefs_dir, 0755)) {
+        debug_printf("Couldn't make config dir: %s\n", prefs_dir);
+        g_free(prefs_dir);
+        return;
     }
 
-    prefs_fn = g_build_filename (prefs_dir,
-				 "streamripper.ini",
-				 NULL);
-    g_free (prefs_dir);
-    debug_printf ("Filename: %s\n", prefs_fn);
+    prefs_fn = g_build_filename(prefs_dir, "streamripper.ini", NULL);
+    g_free(prefs_dir);
+    debug_printf("Filename: %s\n", prefs_fn);
 
     /* Insert from prefs into keyfile */
     // prefs_copy_to_keyfile (prefs);
-    
+
     /* Convert entire keyfile to a string */
-    keyfile_contents = g_key_file_to_data (m_key_file, 
-					   &keyfile_contents_len, 
-					   &error);
+    keyfile_contents = g_key_file_to_data(m_key_file, &keyfile_contents_len, &error);
     if (error) {
-	debug_printf ("Error with g_key_file_to_data: %s\n",
-		error->message);
-	g_error_free (error);
-	g_free (prefs_fn);
-	return;
+        debug_printf("Error with g_key_file_to_data: %s\n", error->message);
+        g_error_free(error);
+        g_free(prefs_fn);
+        return;
     }
 
     /* Write to file */
     /* RMK: We use glib string encoding for conversion of the filename
-	rather than --codeset-filesys here. */
-    fp = fopen (prefs_fn, "w");
+    rather than --codeset-filesys here. */
+    fp = fopen(prefs_fn, "w");
     if (fp) {
-	debug_printf ("Writing, len = %d\n", keyfile_contents_len);
-	fwrite (keyfile_contents, 1, keyfile_contents_len, fp);
-	fclose (fp);
+        debug_printf("Writing, len = %d\n", keyfile_contents_len);
+        fwrite(keyfile_contents, 1, keyfile_contents_len, fp);
+        fclose(fp);
     } else {
-	debug_printf ("Error opening prefs file for write\n");
+        debug_printf("Error opening prefs file for write\n");
     }
-    g_free (keyfile_contents);
-    g_free (prefs_fn);
+    g_free(keyfile_contents);
+    g_free(prefs_fn);
 }
 
-void
-prefs_get_global_prefs (GLOBAL_PREFS *global_prefs)
-{
-    prefs_get_global_defaults (global_prefs);
+void prefs_get_global_prefs(GLOBAL_PREFS *global_prefs) {
+    prefs_get_global_defaults(global_prefs);
 
-    prefs_get_string (global_prefs->version, MAX_VERSION_LEN, "sripper", 
-		      "version");
-    prefs_get_string (global_prefs->url, MAX_URL_LEN, "sripper", "url");
-    prefs_get_stream_prefs (&global_prefs->stream_prefs, "stream defaults");
+    prefs_get_string(global_prefs->version, MAX_VERSION_LEN, "sripper", "version");
+    prefs_get_string(global_prefs->url, MAX_URL_LEN, "sripper", "url");
+    prefs_get_stream_prefs(&global_prefs->stream_prefs, "stream defaults");
 }
 
-void
-prefs_set_global_prefs (GLOBAL_PREFS *global_prefs)
-{
-    /* Don't set version.  This is done in prefs_load() so we can 
+void prefs_set_global_prefs(GLOBAL_PREFS *global_prefs) {
+    /* Don't set version.  This is done in prefs_load() so we can
        patch old versions of prefs. */
-    prefs_set_string ("sripper", "version", global_prefs->version);
-    prefs_set_string ("sripper", "url", global_prefs->url);
-    prefs_set_stream_prefs_keyfile (&global_prefs->stream_prefs, 0, 
-				    "stream defaults");
+    prefs_set_string("sripper", "version", global_prefs->version);
+    prefs_set_string("sripper", "url", global_prefs->url);
+    prefs_set_stream_prefs_keyfile(&global_prefs->stream_prefs, 0, "stream defaults");
 }
 
-void
-prefs_get_stream_prefs (STREAM_PREFS* prefs, char* label)
-{
-    /* Be careful here.  The label might be prefs->url, so we don't 
+void prefs_get_stream_prefs(STREAM_PREFS *prefs, char *label) {
+    /* Be careful here.  The label might be prefs->url, so we don't
        want to overwrite it while we are loading. */
-    gchar* label_copy = strdup (label);
-    gchar* group = 0;
+    gchar *label_copy = strdup(label);
+    gchar *group = 0;
 
-    if (strcmp (label, "stream defaults")) {
-	gsize i, length;
-	gchar** group_list;
+    if (strcmp(label, "stream defaults")) {
+        gsize i, length;
+        gchar **group_list;
 
-	/* Look through groups for matching URL */
-	group_list = g_key_file_get_groups (m_key_file, &length);
-	for (i = 0; i < length; i++) {
-	    gchar* value;
-	    if (!strcmp (label_copy, group_list[i])) {
-		group = g_strdup (group_list[i]);
-		break;		/* Found matching label */
-	    }
+        /* Look through groups for matching URL */
+        group_list = g_key_file_get_groups(m_key_file, &length);
+        for (i = 0; i < length; i++) {
+            gchar *value;
+            if (!strcmp(label_copy, group_list[i])) {
+                group = g_strdup(group_list[i]);
+                break; /* Found matching label */
+            }
 
-	    value = g_key_file_get_string (m_key_file, group_list[i], "url", 0);
-	    if (value) {
-		if (!strcmp (label_copy, value)) {
-		    group = g_strdup (group_list[i]);
-		    g_free (value);
-		    break;	/* Found matching URL */
-		}
-		g_free (value);
-	    }
-	}
-	g_strfreev (group_list);
+            value = g_key_file_get_string(m_key_file, group_list[i], "url", 0);
+            if (value) {
+                if (!strcmp(label_copy, value)) {
+                    group = g_strdup(group_list[i]);
+                    g_free(value);
+                    break; /* Found matching URL */
+                }
+                g_free(value);
+            }
+        }
+        g_strfreev(group_list);
     }
 
     /* Copy default values */
-    prefs_get_stream_defaults (prefs);
-    prefs_get_stream_prefs_keyfile (prefs, "stream defaults");
+    prefs_get_stream_defaults(prefs);
+    prefs_get_stream_prefs_keyfile(prefs, "stream defaults");
 
     /* Copy stream-specific values */
     if (group) {
-	prefs_get_stream_prefs_keyfile (prefs, group);
-	g_free (group);
+        prefs_get_stream_prefs_keyfile(prefs, group);
+        g_free(group);
     }
 
     /* If no stream-specific values found, set url to input value */
-    if (!group && strcmp (label, "stream defaults")) {
-	strcpy (prefs->url, label_copy);
+    if (!group && strcmp(label, "stream defaults")) {
+        strcpy(prefs->url, label_copy);
     }
 
-    free (label_copy);
+    free(label_copy);
 
     //    printf ("Home dir is: %s\n", g_get_home_dir());
     //    printf ("Config dir is: %s\n", g_get_user_config_dir ());
     //    printf ("Data dir is: %s\n", g_get_user_data_dir ());
 }
 
-void
-prefs_set_stream_prefs (STREAM_PREFS* prefs, char* label)
-{
+void prefs_set_stream_prefs(STREAM_PREFS *prefs, char *label) {
     if (!label) {
-	/* GCS FIX: Here I should assign a new (unused) label */
-	return;
+        /* GCS FIX: Here I should assign a new (unused) label */
+        return;
     }
-    prefs_set_stream_prefs_keyfile (prefs, 0, label);
+    prefs_set_stream_prefs_keyfile(prefs, 0, label);
 }
 
 /* GCS: This is not quite complete, missing splitting & codesets */
-void
-debug_stream_prefs (STREAM_PREFS* prefs)
-{
-    debug_printf ("label = %s\n", prefs->label);
-    debug_printf ("url = %s\n", prefs->url);
-    debug_printf ("output_directory = %s\n", prefs->output_directory);
-    debug_printf ("output_pattern = %s\n", prefs->output_pattern);
-    debug_printf ("showfile_pattern = %s\n", prefs->showfile_pattern);
-    debug_printf ("rules_file = %s\n", prefs->rules_file);
-    debug_printf ("useragent = %s\n", prefs->useragent);
-    debug_printf ("maxMB_rip_size = %d\n", prefs->maxMB_rip_size);
-    debug_printf ("auto_reconnect = %d\n",
-		  OPT_FLAG_ISSET (prefs->flags, OPT_AUTO_RECONNECT));
-    debug_printf ("add_id3v1 = %d\n",
-		  OPT_FLAG_ISSET (prefs->flags, OPT_ADD_ID3V1));
-    debug_printf ("add_id3v2 = %d\n",
-		  OPT_FLAG_ISSET (prefs->flags, OPT_ADD_ID3V2));
-    debug_printf ("check_max_bytes = %d\n",
-		  OPT_FLAG_ISSET (prefs->flags, OPT_CHECK_MAX_BYTES));
-    debug_printf ("keep_incomplete = %d\n",
-		  OPT_FLAG_ISSET (prefs->flags, OPT_KEEP_INCOMPLETE));
-    debug_printf ("rip_individual_tracks = %d\n",
-		  OPT_FLAG_ISSET (prefs->flags, OPT_INDIVIDUAL_TRACKS));
-    debug_printf ("rip_single_file = %d\n",
-		  OPT_FLAG_ISSET (prefs->flags, OPT_SINGLE_FILE_OUTPUT));
-    debug_printf ("timeout = %d\n", prefs->timeout);
-    debug_printf ("dropcount = %d\n", prefs->dropcount);
-    debug_printf ("count_start = %d\n", prefs->count_start);
-    debug_printf ("overwrite = %s\n", 
-		  overwrite_opt_to_string(prefs->overwrite));
+void debug_stream_prefs(STREAM_PREFS *prefs) {
+    debug_printf("label = %s\n", prefs->label);
+    debug_printf("url = %s\n", prefs->url);
+    debug_printf("output_directory = %s\n", prefs->output_directory);
+    debug_printf("output_pattern = %s\n", prefs->output_pattern);
+    debug_printf("showfile_pattern = %s\n", prefs->showfile_pattern);
+    debug_printf("rules_file = %s\n", prefs->rules_file);
+    debug_printf("useragent = %s\n", prefs->useragent);
+    debug_printf("maxMB_rip_size = %d\n", prefs->maxMB_rip_size);
+    debug_printf("auto_reconnect = %d\n", OPT_FLAG_ISSET(prefs->flags, OPT_AUTO_RECONNECT));
+    debug_printf("add_id3v1 = %d\n", OPT_FLAG_ISSET(prefs->flags, OPT_ADD_ID3V1));
+    debug_printf("add_id3v2 = %d\n", OPT_FLAG_ISSET(prefs->flags, OPT_ADD_ID3V2));
+    debug_printf("check_max_bytes = %d\n", OPT_FLAG_ISSET(prefs->flags, OPT_CHECK_MAX_BYTES));
+    debug_printf("keep_incomplete = %d\n", OPT_FLAG_ISSET(prefs->flags, OPT_KEEP_INCOMPLETE));
+    debug_printf("rip_individual_tracks = %d\n",
+                 OPT_FLAG_ISSET(prefs->flags, OPT_INDIVIDUAL_TRACKS));
+    debug_printf("rip_single_file = %d\n", OPT_FLAG_ISSET(prefs->flags, OPT_SINGLE_FILE_OUTPUT));
+    debug_printf("timeout = %d\n", prefs->timeout);
+    debug_printf("dropcount = %d\n", prefs->dropcount);
+    debug_printf("count_start = %d\n", prefs->count_start);
+    debug_printf("overwrite = %s\n", overwrite_opt_to_string(prefs->overwrite));
 };
-
 
 /******************************************************************************
  * Private functions
  *****************************************************************************/
-static enum PrefsVersion
-string_to_prefs_version (char* str)
-{
+static enum PrefsVersion string_to_prefs_version(char *str) {
     int i = 0;
 
     /* If there is no version string, then the version is "1.63-beta-2". */
-    if (!str) return 0;
+    if (!str)
+        return 0;
 
     while (prefs_version_strings[i]) {
-	if (strcmp(str, prefs_version_strings[i]) == 0) {
-	    return i;
-	}
-	i++;
+        if (strcmp(str, prefs_version_strings[i]) == 0) {
+            return i;
+        }
+        i++;
     }
     return 0;
 }
 
 /* Calling routine must free returned string */
-static gchar* 
-prefs_get_config_dir (void)
-{
-    return g_build_filename (g_get_user_config_dir(), 
-			     "streamripper", 
-			     NULL);
+static gchar *prefs_get_config_dir(void) {
+    return g_build_filename(g_get_user_config_dir(), "streamripper", NULL);
 }
 
-static void
-prefs_get_global_defaults (GLOBAL_PREFS* global_prefs)
-{
-    memset (global_prefs, 0, sizeof(GLOBAL_PREFS));
+static void prefs_get_global_defaults(GLOBAL_PREFS *global_prefs) {
+    memset(global_prefs, 0, sizeof(GLOBAL_PREFS));
 }
 
-static void
-prefs_get_stream_defaults (STREAM_PREFS* prefs)
-{
-    debug_printf ("- set_rip_manager_options_defaults -\n");
+static void prefs_get_stream_defaults(STREAM_PREFS *prefs) {
+    debug_printf("- set_rip_manager_options_defaults -\n");
     //    prefs->url[0] = 0;
     strcpy(prefs->output_directory, "./");
     prefs->output_pattern[0] = 0;
     prefs->showfile_pattern[0] = 0;
     prefs->rules_file[0] = 0;
     prefs->maxMB_rip_size = 0;
-    prefs->flags = OPT_AUTO_RECONNECT | 
-	    OPT_SEPARATE_DIRS | 
-	    /* OPT_ADD_ID3V1 | -- removed starting 1.62-beta-2 */
-	    OPT_ADD_ID3V2 |
-	    OPT_INDIVIDUAL_TRACKS;
+    prefs->flags = OPT_AUTO_RECONNECT | OPT_SEPARATE_DIRS |
+                   /* OPT_ADD_ID3V1 | -- removed starting 1.62-beta-2 */
+                   OPT_ADD_ID3V2 | OPT_INDIVIDUAL_TRACKS;
     strcpy(prefs->useragent, DEFAULT_USER_AGENT);
 
     // Defaults for splitpoint - times are in ms
@@ -413,231 +363,206 @@ prefs_get_stream_defaults (STREAM_PREFS* prefs)
     prefs->sp_opt.xs_search_window_1 = 6000;
     prefs->sp_opt.xs_search_window_2 = 6000;
     prefs->sp_opt.xs_offset = 0;
-    prefs->sp_opt.xs_padding_1 = 0;   /* Changed from 300 to 0 vers. 1.64.5 */
-    prefs->sp_opt.xs_padding_2 = 0;   /* Changed from 300 to 0 vers. 1.64.5 */
+    prefs->sp_opt.xs_padding_1 = 0; /* Changed from 300 to 0 vers. 1.64.5 */
+    prefs->sp_opt.xs_padding_2 = 0; /* Changed from 300 to 0 vers. 1.64.5 */
 
     prefs->timeout = 15;
-    prefs->dropcount = 1;  /* Changed from 0 to 1 in version 1.63-beta-8 */
+    prefs->dropcount = 1; /* Changed from 0 to 1 in version 1.63-beta-8 */
 
     prefs->count_start = 0;
+    prefs->cleanup_incomplete_days = 0;
     prefs->overwrite = OVERWRITE_VERSION;
 }
 
 /* Return 0 if value not found, 1 if value found */
-static int
-prefs_get_string (char* dest, gsize dest_size, char* group, char* key)
-{
+static int prefs_get_string(char *dest, gsize dest_size, char *group, char *key) {
     GError *error = NULL;
     gchar *value;
-    
-    value = g_key_file_get_string (m_key_file, group, key, &error);
+
+    value = g_key_file_get_string(m_key_file, group, key, &error);
     if (error) {
-	/* Key doesn't exist, do nothing */
-	g_error_free (error);
-	return 0;
+        /* Key doesn't exist, do nothing */
+        g_error_free(error);
+        return 0;
     }
-    if (g_strlcpy (dest, value, dest_size) >= dest_size) {
-	/* Value too long, silently truncate */
+    if (g_strlcpy(dest, value, dest_size) >= dest_size) {
+        /* Value too long, silently truncate */
     }
-    g_free (value);
+    g_free(value);
     return 1;
 }
 
 /* Return 0 if value not found, 1 if value found */
-static int
-prefs_get_ulong (u_long *dest, char *group, char *key)
-{
+static int prefs_get_ulong(u_long *dest, char *group, char *key) {
     GError *error = NULL;
     gint value;
-    
-    value = g_key_file_get_integer (m_key_file, group, key, &error);
+
+    value = g_key_file_get_integer(m_key_file, group, key, &error);
     if (error) {
-	/* Key doesn't exist, do nothing */
-	g_error_free (error);
-	return 0;
+        /* Key doesn't exist, do nothing */
+        g_error_free(error);
+        return 0;
     }
     if (value < 0) {
-	/* Bad value, silently ignore (?) */
-	return 0;
+        /* Bad value, silently ignore (?) */
+        return 0;
     }
-    *dest = (u_long) value;
+    *dest = (u_long)value;
     return 1;
 }
 
 /* Return 0 if value not found, 1 if value found */
-static int
-prefs_get_int (int *dest, char *group, char *key)
-{
+static int prefs_get_int(int *dest, char *group, char *key) {
     GError *error = NULL;
     gint value;
-    
-    value = g_key_file_get_integer (m_key_file, group, key, &error);
+
+    value = g_key_file_get_integer(m_key_file, group, key, &error);
     if (error) {
-	/* Key doesn't exist, do nothing */
-	g_error_free (error);
-	return 0;
+        /* Key doesn't exist, do nothing */
+        g_error_free(error);
+        return 0;
     }
-    *dest = (u_long) value;
+    *dest = (u_long)value;
     return 1;
 }
 
-static void
-prefs_set_string (char* group, char* key, char* value)
-{
-    g_key_file_set_string (m_key_file, group, key, value);
+static void prefs_set_string(char *group, char *key, char *value) {
+    g_key_file_set_string(m_key_file, group, key, value);
 }
 
-static void
-prefs_set_integer (char* group, char* key, gint value)
-{
-    g_key_file_set_integer (m_key_file, group, key, value);
+static void prefs_set_integer(char *group, char *key, gint value) {
+    g_key_file_set_integer(m_key_file, group, key, value);
 }
 
-static void
-prefs_get_stream_prefs_keyfile (STREAM_PREFS* prefs, char* group)
-{
+static void prefs_get_stream_prefs_keyfile(STREAM_PREFS *prefs, char *group) {
     u_long temp;
     char overwrite_str[128];
 
-    if (!m_key_file) return;
+    if (!m_key_file)
+        return;
 
-    prefs_get_string (prefs->url, MAX_URL_LEN, group, "url");
-    prefs_get_string (prefs->output_directory, SR_MAX_PATH, group, "output_dir");
-    prefs_get_string (prefs->output_pattern, SR_MAX_PATH, group, "output_pattern");
-    prefs_get_string (prefs->showfile_pattern, SR_MAX_PATH, group, "showfile_pattern");
-    prefs_get_string (prefs->rules_file, SR_MAX_PATH, group, "rules_file");
-    prefs_get_string (prefs->useragent, MAX_USERAGENT_STR, group, "useragent");
-    prefs_get_ulong (&prefs->maxMB_rip_size, group, "maxMB_bytes");
-    prefs_get_ulong (&prefs->dropcount, group, "dropcount");
+    prefs_get_string(prefs->url, MAX_URL_LEN, group, "url");
+    prefs_get_string(prefs->output_directory, SR_MAX_PATH, group, "output_dir");
+    prefs_get_string(prefs->output_pattern, SR_MAX_PATH, group, "output_pattern");
+    prefs_get_string(prefs->showfile_pattern, SR_MAX_PATH, group, "showfile_pattern");
+    prefs_get_string(prefs->rules_file, SR_MAX_PATH, group, "rules_file");
+    prefs_get_string(prefs->useragent, MAX_USERAGENT_STR, group, "useragent");
+    prefs_get_ulong(&prefs->maxMB_rip_size, group, "maxMB_bytes");
+    prefs_get_ulong(&prefs->dropcount, group, "dropcount");
 
     /* Overwrite */
-    if (prefs_get_string (overwrite_str, 128, group, "over_write_complete")) {
-	prefs->overwrite = string_to_overwrite_opt (overwrite_str);
+    if (prefs_get_string(overwrite_str, 128, group, "over_write_complete")) {
+        prefs->overwrite = string_to_overwrite_opt(overwrite_str);
     }
 
     /* Flags */
-    if (prefs_get_ulong (&temp, group, "auto_reconnect")) {
-	OPT_FLAG_SET (prefs->flags, OPT_AUTO_RECONNECT, temp);
+    if (prefs_get_ulong(&temp, group, "auto_reconnect")) {
+        OPT_FLAG_SET(prefs->flags, OPT_AUTO_RECONNECT, temp);
     }
-    if (prefs_get_ulong (&temp, group, "separate_dirs")) {
-	OPT_FLAG_SET (prefs->flags, OPT_SEPARATE_DIRS, temp);
+    if (prefs_get_ulong(&temp, group, "separate_dirs")) {
+        OPT_FLAG_SET(prefs->flags, OPT_SEPARATE_DIRS, temp);
     }
-    if (prefs_get_ulong (&temp, group, "add_numeric_prefix")) {
-	OPT_FLAG_SET (prefs->flags, OPT_COUNT_FILES, temp);
+    if (prefs_get_ulong(&temp, group, "add_numeric_prefix")) {
+        OPT_FLAG_SET(prefs->flags, OPT_COUNT_FILES, temp);
     }
-    if (prefs_get_ulong (&temp, group, "add_id3")) {
-	/* Obsolete */
-	OPT_FLAG_SET (prefs->flags, OPT_ADD_ID3V1, temp);
-	OPT_FLAG_SET (prefs->flags, OPT_ADD_ID3V2, temp);
+    if (prefs_get_ulong(&temp, group, "add_id3")) {
+        /* Obsolete */
+        OPT_FLAG_SET(prefs->flags, OPT_ADD_ID3V1, temp);
+        OPT_FLAG_SET(prefs->flags, OPT_ADD_ID3V2, temp);
     }
-    if (prefs_get_ulong (&temp, group, "add_date_stamp")) {
-	OPT_FLAG_SET (prefs->flags, OPT_DATE_STAMP, temp);
+    if (prefs_get_ulong(&temp, group, "add_date_stamp")) {
+        OPT_FLAG_SET(prefs->flags, OPT_DATE_STAMP, temp);
     }
-    if (prefs_get_ulong (&temp, group, "check_max_bytes")) {
-	OPT_FLAG_SET (prefs->flags, OPT_CHECK_MAX_BYTES, temp);
+    if (prefs_get_ulong(&temp, group, "check_max_bytes")) {
+        OPT_FLAG_SET(prefs->flags, OPT_CHECK_MAX_BYTES, temp);
     }
-    if (prefs_get_ulong (&temp, group, "keep_incomplete")) {
-	OPT_FLAG_SET (prefs->flags, OPT_KEEP_INCOMPLETE, temp);
+    if (prefs_get_ulong(&temp, group, "keep_incomplete")) {
+        OPT_FLAG_SET(prefs->flags, OPT_KEEP_INCOMPLETE, temp);
     }
-    if (prefs_get_ulong (&temp, group, "rip_single_file")) {
-	OPT_FLAG_SET (prefs->flags, OPT_SINGLE_FILE_OUTPUT, temp);
+    if (prefs_get_ulong(&temp, group, "rip_single_file")) {
+        OPT_FLAG_SET(prefs->flags, OPT_SINGLE_FILE_OUTPUT, temp);
     }
-    if (prefs_get_ulong (&temp, group, "truncate_incomplete_when_in_complete")) {
-	OPT_FLAG_SET (prefs->flags, OPT_TRUNCATE_DUPS, temp);
+    if (prefs_get_ulong(&temp, group, "truncate_incomplete_when_in_complete")) {
+        OPT_FLAG_SET(prefs->flags, OPT_TRUNCATE_DUPS, temp);
     }
-    if (prefs_get_ulong (&temp, group, "rip_individual_tracks")) {
-	OPT_FLAG_SET (prefs->flags, OPT_INDIVIDUAL_TRACKS, temp);
+    if (prefs_get_ulong(&temp, group, "rip_individual_tracks")) {
+        OPT_FLAG_SET(prefs->flags, OPT_INDIVIDUAL_TRACKS, temp);
     }
-    if (prefs_get_ulong (&temp, group, "add_id3v1")) {
-	OPT_FLAG_SET (prefs->flags, OPT_ADD_ID3V1, temp);
+    if (prefs_get_ulong(&temp, group, "add_id3v1")) {
+        OPT_FLAG_SET(prefs->flags, OPT_ADD_ID3V1, temp);
     }
-    if (prefs_get_ulong (&temp, group, "add_id3v2")) {
-	OPT_FLAG_SET (prefs->flags, OPT_ADD_ID3V2, temp);
+    if (prefs_get_ulong(&temp, group, "add_id3v2")) {
+        OPT_FLAG_SET(prefs->flags, OPT_ADD_ID3V2, temp);
     }
 
     /* Splitpoint options */
-    prefs_get_int (&prefs->sp_opt.xs, group, "xs");
-    prefs_get_int (&prefs->sp_opt.xs_offset, group, "xs_offset");
-    prefs_get_int (&prefs->sp_opt.xs_silence_length, group, "xs_silence_length");
-    prefs_get_int (&prefs->sp_opt.xs_search_window_1, group, "xs_search_window_1");
-    prefs_get_int (&prefs->sp_opt.xs_search_window_2, group, "xs_search_window_2");
-    prefs_get_int (&prefs->sp_opt.xs_padding_1, group, "xs_padding_1");
-    prefs_get_int (&prefs->sp_opt.xs_padding_2, group, "xs_padding_2");
-
+    prefs_get_int(&prefs->sp_opt.xs, group, "xs");
+    prefs_get_int(&prefs->sp_opt.xs_offset, group, "xs_offset");
+    prefs_get_int(&prefs->sp_opt.xs_silence_length, group, "xs_silence_length");
+    prefs_get_int(&prefs->sp_opt.xs_search_window_1, group, "xs_search_window_1");
+    prefs_get_int(&prefs->sp_opt.xs_search_window_2, group, "xs_search_window_2");
+    prefs_get_int(&prefs->sp_opt.xs_padding_1, group, "xs_padding_1");
+    prefs_get_int(&prefs->sp_opt.xs_padding_2, group, "xs_padding_2");
 }
 
 /* gp = global preferences */
-static void
-prefs_set_stream_prefs_keyfile (STREAM_PREFS* prefs, STREAM_PREFS* gp, 
-				char* group)
-{
-    if (!m_key_file) return;
+static void prefs_set_stream_prefs_keyfile(STREAM_PREFS *prefs, STREAM_PREFS *gp, char *group) {
+    if (!m_key_file)
+        return;
 
     if (!gp || !strcmp(prefs->url, gp->url)) {
-	prefs_set_string (group, "url", prefs->url);
+        prefs_set_string(group, "url", prefs->url);
     }
     if (!gp || !strcmp(prefs->output_directory, gp->output_directory)) {
-	prefs_set_string (group, "output_dir", prefs->output_directory);
+        prefs_set_string(group, "output_dir", prefs->output_directory);
     }
     if (!gp || !strcmp(prefs->output_pattern, gp->output_pattern)) {
-	prefs_set_string (group, "output_pattern", prefs->output_pattern);
+        prefs_set_string(group, "output_pattern", prefs->output_pattern);
     }
     if (!gp || !strcmp(prefs->showfile_pattern, gp->showfile_pattern)) {
-	prefs_set_string (group, "showfile_pattern", prefs->showfile_pattern);
+        prefs_set_string(group, "showfile_pattern", prefs->showfile_pattern);
     }
     if (!gp || !strcmp(prefs->rules_file, gp->rules_file)) {
-	prefs_set_string (group, "rules_file", prefs->rules_file);
+        prefs_set_string(group, "rules_file", prefs->rules_file);
     }
     /* User agent is treated differently. */
     if (!gp || !strcmp(prefs->useragent, gp->useragent)) {
-	if (strcmp(prefs->useragent, DEFAULT_USER_AGENT)) {
-	    prefs_set_string (group, "useragent", prefs->useragent);
-	} else {
-	    prefs_set_string (group, "useragent", "");
-	}
+        if (strcmp(prefs->useragent, DEFAULT_USER_AGENT)) {
+            prefs_set_string(group, "useragent", prefs->useragent);
+        } else {
+            prefs_set_string(group, "useragent", "");
+        }
     }
 
-    prefs_set_integer (group, "maxMB_bytes", prefs->maxMB_rip_size);
-    prefs_set_integer (group, "dropcount", prefs->dropcount);
+    prefs_set_integer(group, "maxMB_bytes", prefs->maxMB_rip_size);
+    prefs_set_integer(group, "dropcount", prefs->dropcount);
 
     /* Overwrite */
-    g_key_file_set_string (m_key_file, group, "over_write_complete", 
-			   overwrite_opt_to_string(prefs->overwrite));
+    g_key_file_set_string(m_key_file, group, "over_write_complete",
+                          overwrite_opt_to_string(prefs->overwrite));
 
     /* Flags */
-    prefs_set_integer (group, "auto_reconnect",
-		       OPT_FLAG_ISSET (prefs->flags, OPT_AUTO_RECONNECT));
-    prefs_set_integer (group, "separate_dirs",
-		       OPT_FLAG_ISSET (prefs->flags, OPT_SEPARATE_DIRS));
-    prefs_set_integer (group, "add_numeric_prefix",
-		       OPT_FLAG_ISSET (prefs->flags, OPT_COUNT_FILES));
-    prefs_set_integer (group, "add_date_stamp",
-		       OPT_FLAG_ISSET (prefs->flags, OPT_DATE_STAMP));
-    prefs_set_integer (group, "check_max_bytes",
-		       OPT_FLAG_ISSET (prefs->flags, OPT_CHECK_MAX_BYTES));
-    prefs_set_integer (group, "keep_incomplete",
-		       OPT_FLAG_ISSET (prefs->flags, OPT_KEEP_INCOMPLETE));
-    prefs_set_integer (group, "rip_single_file",
-		       OPT_FLAG_ISSET (prefs->flags, OPT_SINGLE_FILE_OUTPUT));
-    prefs_set_integer (group, "truncate_incomplete_when_in_complete",
-		       OPT_FLAG_ISSET (prefs->flags, OPT_TRUNCATE_DUPS));
-    prefs_set_integer (group, "rip_individual_tracks",
-		       OPT_FLAG_ISSET (prefs->flags, OPT_INDIVIDUAL_TRACKS));
-    prefs_set_integer (group, "add_id3v1",
-		       OPT_FLAG_ISSET (prefs->flags, OPT_ADD_ID3V1));
-    prefs_set_integer (group, "add_id3v2",
-		       OPT_FLAG_ISSET (prefs->flags, OPT_ADD_ID3V2));
+    prefs_set_integer(group, "auto_reconnect", OPT_FLAG_ISSET(prefs->flags, OPT_AUTO_RECONNECT));
+    prefs_set_integer(group, "separate_dirs", OPT_FLAG_ISSET(prefs->flags, OPT_SEPARATE_DIRS));
+    prefs_set_integer(group, "add_numeric_prefix", OPT_FLAG_ISSET(prefs->flags, OPT_COUNT_FILES));
+    prefs_set_integer(group, "add_date_stamp", OPT_FLAG_ISSET(prefs->flags, OPT_DATE_STAMP));
+    prefs_set_integer(group, "check_max_bytes", OPT_FLAG_ISSET(prefs->flags, OPT_CHECK_MAX_BYTES));
+    prefs_set_integer(group, "keep_incomplete", OPT_FLAG_ISSET(prefs->flags, OPT_KEEP_INCOMPLETE));
+    prefs_set_integer(group, "rip_single_file",
+                      OPT_FLAG_ISSET(prefs->flags, OPT_SINGLE_FILE_OUTPUT));
+    prefs_set_integer(group, "truncate_incomplete_when_in_complete",
+                      OPT_FLAG_ISSET(prefs->flags, OPT_TRUNCATE_DUPS));
+    prefs_set_integer(group, "rip_individual_tracks",
+                      OPT_FLAG_ISSET(prefs->flags, OPT_INDIVIDUAL_TRACKS));
+    prefs_set_integer(group, "add_id3v1", OPT_FLAG_ISSET(prefs->flags, OPT_ADD_ID3V1));
+    prefs_set_integer(group, "add_id3v2", OPT_FLAG_ISSET(prefs->flags, OPT_ADD_ID3V2));
 
     /* Splitpoint options */
-    prefs_set_integer (group, "xs", prefs->sp_opt.xs);
-    prefs_set_integer (group, "xs_offset", prefs->sp_opt.xs_offset);
-    prefs_set_integer (group, "xs_silence_length", 
-		       prefs->sp_opt.xs_silence_length);
-    prefs_set_integer (group, "xs_search_window_1", 
-		       prefs->sp_opt.xs_search_window_1);
-    prefs_set_integer (group, "xs_search_window_2", 
-		       prefs->sp_opt.xs_search_window_2);
-    prefs_set_integer (group, "xs_padding_1", prefs->sp_opt.xs_padding_1);
-    prefs_set_integer (group, "xs_padding_2", prefs->sp_opt.xs_padding_2);
-
+    prefs_set_integer(group, "xs", prefs->sp_opt.xs);
+    prefs_set_integer(group, "xs_offset", prefs->sp_opt.xs_offset);
+    prefs_set_integer(group, "xs_silence_length", prefs->sp_opt.xs_silence_length);
+    prefs_set_integer(group, "xs_search_window_1", prefs->sp_opt.xs_search_window_1);
+    prefs_set_integer(group, "xs_search_window_2", prefs->sp_opt.xs_search_window_2);
+    prefs_set_integer(group, "xs_padding_1", prefs->sp_opt.xs_padding_1);
+    prefs_set_integer(group, "xs_padding_2", prefs->sp_opt.xs_padding_2);
 }

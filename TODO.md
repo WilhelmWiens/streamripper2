@@ -1,0 +1,3 @@
+- replace b64enc with lib functions
+- Why are some options duplicated in streamripper.c "static const struct option long_options"
+- SBOM

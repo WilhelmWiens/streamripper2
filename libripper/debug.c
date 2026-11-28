@@ -24,91 +24,81 @@
 #include "rip_manager.h"
 #include "debug.h"
 
-
 /*****************************************************************************
  * Public functions
  *****************************************************************************/
 #define DEBUG_BUF_LEN 2048
 static int debug_on = 0;
-static FILE* gcsfp = 0;
+static FILE *gcsfp = 0;
 static GMutex debug_lock;
-static char* debug_filename = 0;
+static char *debug_filename = 0;
 static char filename_buf[SR_MAX_PATH];
-static char* default_filename = "gcs.txt";
+static char *default_filename = "gcs.txt";
 static int debug_initialized = 0;
 
-void
-debug_set_filename (char* filename)
-{
-    g_strlcpy (filename_buf, filename, SR_MAX_PATH);
+void debug_set_filename(char *filename) {
+    g_strlcpy(filename_buf, filename, SR_MAX_PATH);
     debug_filename = filename_buf;
 }
 
-void
-debug_enable (void)
-{
+void debug_enable(void) {
     debug_on = 1;
     if (!debug_filename) {
-	debug_filename = default_filename;
+        debug_filename = default_filename;
     }
 }
 
-void
-debug_open (void)
-{
-    if (!debug_on) return;
+void debug_open(void) {
+    if (!debug_on)
+        return;
     if (!gcsfp) {
-	gcsfp = fopen(debug_filename, "a");
-	if (!gcsfp) {
-	    debug_on = 0;
-	}
+        gcsfp = fopen(debug_filename, "a");
+        if (!gcsfp) {
+            debug_on = 0;
+        }
     }
 }
 
-void
-debug_close (void)
-{
-    if (!debug_on) return;
+void debug_close(void) {
+    if (!debug_on)
+        return;
     if (gcsfp) {
-	fclose(gcsfp);
-	gcsfp = 0;
+        fclose(gcsfp);
+        gcsfp = 0;
     }
 }
 
-void
-debug_printf (char* fmt, ...)
-{
+void debug_printf(char *fmt, ...) {
     int was_open = 1;
     va_list argptr;
 
     if (!debug_on) {
-	return;
+        return;
     }
 
-    g_mutex_lock (&debug_lock);
+    g_mutex_lock(&debug_lock);
 
-    va_start (argptr, fmt);
+    va_start(argptr, fmt);
     if (!gcsfp) {
-	was_open = 0;
-	debug_open();
-	if (!gcsfp) {
-	    g_mutex_unlock (&debug_lock);
-	    return;
-	}
+        was_open = 0;
+        debug_open();
+        if (!gcsfp) {
+            g_mutex_unlock(&debug_lock);
+            return;
+        }
     }
     if (!debug_initialized) {
-	debug_initialized = 1;
-	fprintf (gcsfp, "=========================\n");
-	fprintf (gcsfp, "STREAMRIPPER " SRPLATFORM " " SRVERSION "\n");
+        debug_initialized = 1;
+        fprintf(gcsfp, "=========================\n");
+        fprintf(gcsfp, "STREAMRIPPER " SRPLATFORM " " SRVERSION "\n");
     }
 
-    vfprintf (gcsfp, fmt, argptr);
-    fflush (gcsfp);
+    vfprintf(gcsfp, fmt, argptr);
+    fflush(gcsfp);
 
-    va_end (argptr);
+    va_end(argptr);
     if (!was_open) {
-	debug_close ();
+        debug_close();
     }
-    g_mutex_unlock (&debug_lock);
+    g_mutex_unlock(&debug_lock);
 }
-

@@ -1,0 +1,112 @@
+#!/bin/sh
+set -eu
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+VERSION=${VERSION:-$(sed -n 's/^#define SRVERSION[[:space:]]*"\([^"]*\)".*/\1/p' \
+	"$ROOT/libripper/rip_manager.h")}
+OUTPUT=${OUTPUT:-"$ROOT/dist"}
+JOBS=${JOBS:-1}
+
+if [ -z "$VERSION" ]; then
+	echo "Unable to determine release version" >&2
+	exit 1
+fi
+
+require_command()
+{
+	command -v "$1" >/dev/null 2>&1 || {
+		echo "$1 is required to build release packages" >&2
+		exit 1
+	}
+}
+
+require_command make
+require_command dpkg-deb
+require_command dpkg
+require_command rpmbuild
+require_command tar
+require_command sed
+require_command objdump
+require_command paste
+
+mkdir -p "$OUTPUT"
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/streamripper-release.XXXXXX")
+trap 'rm -rf "$WORK"' EXIT HUP INT TERM
+
+make -C "$ROOT" -j"$JOBS" BUILD="$WORK/build" PROGRAM="$WORK/streamripper" \
+	PREFIX=/usr DESTDIR="$WORK/deb" install
+
+DEB_ROOT="$WORK/deb"
+install -D -m 0644 "$ROOT/COPYING" \
+	"$DEB_ROOT/usr/share/doc/streamripper/copyright"
+install -D -m 0644 "$ROOT/README" \
+	"$DEB_ROOT/usr/share/doc/streamripper/README"
+install -D -m 0644 "$ROOT/CHANGES" \
+	"$DEB_ROOT/usr/share/doc/streamripper/CHANGES"
+mkdir -p "$DEB_ROOT/DEBIAN"
+ARCH=$(dpkg --print-architecture)
+DEB_DEPENDS=$(
+	objdump -p "$WORK/streamripper" |
+	awk '$1 == "NEEDED" { print $2 }' |
+	while IFS= read -r soname; do
+		case "$soname" in
+			libavformat.so.*) printf 'libavformat%s\n' "${soname#libavformat.so.}" ;;
+			libavcodec.so.*) printf 'libavcodec%s\n' "${soname#libavcodec.so.}" ;;
+			libavutil.so.*) printf 'libavutil%s\n' "${soname#libavutil.so.}" ;;
+			libglib-2.0.so.*) printf 'libglib2.0-0\n' ;;
+			libc.so.*|libm.so.*|libpthread.so.*|libdl.so.*|librt.so.*) printf 'libc6\n' ;;
+			*) printf '__UNKNOWN__%s\n' "$soname" ;;
+		esac
+	done | sort -u | paste -sd, -
+)
+case "$DEB_DEPENDS" in
+	*__UNKNOWN__*)
+		echo "Cannot map Debian dependency in: $DEB_DEPENDS" >&2
+		exit 1
+		;;
+esac
+cat >"$DEB_ROOT/DEBIAN/control" <<EOF
+Package: streamripper
+Version: $VERSION
+Section: sound
+Priority: optional
+Architecture: $ARCH
+Depends: $DEB_DEPENDS
+Maintainer: Streamripper contributors
+Description: Record Shoutcast and Icecast streams
+ Streamripper records streams in their native format and can split tracks
+ using stream metadata and silence detection.
+EOF
+dpkg-deb --build --root-owner-group "$DEB_ROOT" \
+	"$OUTPUT/streamripper_${VERSION}_${ARCH}.deb"
+
+TARBALL="$WORK/streamripper-$VERSION.tar.gz"
+tar -czf "$TARBALL" \
+	--transform "s,^,streamripper-$VERSION/," \
+	--exclude='./build' \
+	--exclude='./tests/fixtures' \
+	--exclude='./tests/__pycache__' \
+	--exclude='./tests/core_test' \
+	--exclude='./tests/encoding_test' \
+	--exclude='./tests/ffmpeg_stream_test' \
+	--exclude='./tests/fingerprint_test' \
+	-C "$ROOT" \
+	.clang-format .gitignore CHANGES COPYING Makefile README THANKS \
+	parse_rules.txt release.sh streamripper.1 console libripper tests packaging
+
+RPM_SPEC="$WORK/streamripper.spec"
+sed "s/^Version:.*/Version:        $VERSION/" \
+	"$ROOT/packaging/streamripper.spec" >"$RPM_SPEC"
+RPM_TOP="$WORK/rpm"
+mkdir -p "$RPM_TOP"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
+cp "$TARBALL" "$RPM_TOP/SOURCES/"
+rpmbuild -bb \
+	--define "_topdir $RPM_TOP" \
+	--define "_version $VERSION" \
+	--define "_builddir $RPM_TOP/BUILD" \
+	--define "_rpmdir $RPM_TOP/RPMS" \
+	--define "_srcrpmdir $RPM_TOP/SRPMS" \
+	"$RPM_SPEC"
+find "$RPM_TOP/RPMS" -type f -name '*.rpm' -exec cp {} "$OUTPUT/" \;
+
+echo "Created packages in $OUTPUT"

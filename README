@@ -92,7 +92,7 @@ OPTIONS
        single file (using the -a option), without creating these files. Using the -A
        option, the individual files for each track are not created.
 
-       -o (always | never | larger | version)
+       -o (always | never | larger | version | fingerprint)
            Overwrite tracks in complete directory
        When streamripper rips tracks they are put into the incomplete
        directory until they are finished. Normally, they are then moved into
@@ -114,6 +114,31 @@ OPTIONS
        If you use the "-o version" option, this tells streamripper to keep
        both versions, renaming the existing file.
 
+       If you use "-o fingerprint", completed individual tracks are compared
+       locally with existing audio files under the current station's output
+       directory, including its subdirectories. With -s this is the destination
+       directory; -D determines the output root when used. Incomplete files,
+       symbolic links and show files with cue sheets are excluded. The current
+       show file is also excluded.
+
+       A high-confidence near-identical match causes the new track to be
+       discarded; otherwise it is saved under a versioned name without
+       overwriting the existing track. This requires an ffmpeg executable with
+       the Chromaprint muxer. If unavailable, or if fingerprinting fails,
+       streamripper warns and keeps the recording. No audio is sent online.
+       Comparison happens after recording in a background worker; a full queue
+       causes tracks to be kept without comparison.
+
+       Fingerprints are approximate, not proof of identity. Short, silent,
+       partial or otherwise uncertain recordings are kept, but false matches
+       and missed duplicates remain possible. Keep backups if losing a
+       recording would matter. Interrupted processing can leave files named
+       .streamripper-pending-* in the incomplete directory: inspect their
+       audio or tags and move them to a safe filename manually. A failed
+       final move, including a destination on another filesystem, also leaves
+       the recording there. -A and streams without completed individual tracks
+       do not use fingerprinting. The default remains "-o version".
+
        -t
            Dont overwrite tracks in incomplete directory
        Normally streamripper writes the files in the incomplete directory, and
@@ -133,6 +158,22 @@ OPTIONS
        duplicate files will normally stay in the incomplete folder. This
        option tells streamripper to truncate the files to zero bytes in the
        incomplete folder if they are a duplicate.
+
+       --cleanup-incomplete[=days]
+           Delete old incomplete audio files at startup
+       Opt in to permanently removing regular .mp3, .aac, .ogg and .nsv files
+       from the current incomplete directory when their last modification was
+       at least the specified number of 24-hour days ago. The default is 8;
+       use, for example, --cleanup-incomplete=30 to change it. Hidden files
+       (including .streamripper-pending-* recovery files), symlinks, directories
+       and other file types are not removed. Cleanup is attempted once when
+       individual-track recording starts, not periodically during a long run.
+
+       Cleanup is skipped if another updated Streamripper instance is using the
+       same incomplete directory. Stop older Streamripper instances and other
+       programs using the directory before enabling cleanup: they do not
+       participate in this lock. Removed files and cleanup errors are reported
+       on standard error. The option is not saved in preferences.
 
        -c
            Dont auto-reconnect
@@ -233,8 +274,15 @@ OPTIONS
 
        --xs_silence_length=num
            Set silence duration
-       The volume must be less than xsd_min_volume for a period of time
-       greater than this.
+       A candidate split must contain this much consecutive audio below the
+       configured minimum volume.
+
+       --xs_min_volume=num
+           Set the silence threshold from 0 to 100 percent of full-scale
+           sample amplitude. A candidate silence is preferred only when all
+           samples in the interval are below this threshold. If no candidate
+           meets the threshold, the quietest interval in the configured
+           search window is used.
 
        --xs_search_window=num:num
            Set search window duration
@@ -393,6 +441,51 @@ USAGE EXAMPLES
 
              streamripper URL --xs_offset=7500 --xs_padding=2500:2500
 
+DEVELOPMENT AND RELEASES
+       Format all C and header files with the repository rules:
+
+             make format
+
+       Check formatting without modifying files:
+
+             make format-check
+
+       Build Debian and RPM packages from the current working tree:
+
+             ./release.sh
+
+       Packages are written to dist/. Set OUTPUT to choose another directory.
+       The release script uses dpkg-deb for Debian packages and rpmbuild for
+       RPM packages. Both native package tools and the development dependencies
+       listed in the testing section must be installed before running it.
+
+LICENSE INFORMATION
+       The Streamripper program and its first-party source files are
+       distributed under the GNU General Public License, version 2 only
+       (GPL-2.0-only).  The complete license text is in COPYING.  The
+       copyright and contributor history is recorded in CHANGES and THANKS;
+       the historical copyright statements should be retained when files
+       are changed or redistributed.
+
+       libripper/http.c also contains the b64enc code from Virtual Unlimited
+       B.V. under the GNU Lesser General Public License, version 2.1 or later
+       (LGPL-2.1-or-later).  Its embedded notice must remain with that code.
+       This is a third-party component notice, not a change to the license
+       of the rest of Streamripper.
+
+       The build links to system libraries including GLib and FFmpeg.  Those
+       libraries are not bundled here and have their own licenses; verify the
+       enabled FFmpeg components when packaging a binary.  The generated
+       files in tests/fixtures are synthetic test data and are not installed
+       by the program.
+
+       For new files, use the SPDX identifier GPL-2.0-only only after
+       confirming that the contributors holding copyright in the affected
+       code agree.  Do not advertise the project as GPL-3.0-or-later or under
+       a permissive license without obtaining that approval and updating all
+       notices.  A future license change should also document third-party
+       notices and dependency obligations in the distribution.
+
 RESOURCES
        Please check out the following web sites. Linked to the streamripper
        home page is a forum that can can be used to chat and ask questions.
@@ -414,9 +507,11 @@ RESOURCES
            http://www.icecast.org
 
 COPYING
-       Copyright  2000-2002 Jon Clegg,  2004-2009 Gregory C. Sharp. Free use
-       of this software is granted under the terms of the GNU General Public
-       License (GPL).
+       Copyright  2000-2002 Jon Clegg,  2004-2009 Gregory C. Sharp. The
+       Streamripper program is distributed under the GNU General Public
+       License, version 2 only (GPL-2.0-only); see COPYING. See the license
+       information above for the embedded LGPL component and system-library
+       notices.
 
 
 

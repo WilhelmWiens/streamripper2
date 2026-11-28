@@ -93,11 +93,11 @@ Don\'t create individual tracks
 .RE
 The default mode of operation is to create one file for each track\&. But sometimes you don\'t want these files\&. For example, you might prefer a single file (using the \-a option), without creating these files\&. Using the \-A option, the individual files for each track are not created\&.
 .PP
-\-o (always | never | larger | version)
+\-o (always | never | larger | version | fingerprint)
 .RS 4
 Overwrite tracks in complete directory
 .RE
-When streamripper rips tracks they are put into the incomplete directory until they are finished\&. Normally, they are then moved into the complete directory\&. However, when the track is already there, can use this option to tell streamripper what you want to do\&. There are three choices: always, never, and larger\&. If you don\'t include any of the \-o options on the command line, the default is "\-o larger" for version through 1\&.63\&.4, and "\-o version" starting with 1\&.64\&.5\&.
+When streamripper rips tracks they are put into the incomplete directory until they are finished\&. Normally, they are then moved into the complete directory\&. This option selects the handling of existing recordings\&. The default is "\-o version"\&.
 .sp
 If you use the "\-o never" option, this tells streamripper to never overwrite any existing file in the complete directory\&.
 .sp
@@ -106,6 +106,12 @@ If you use the "\-o always" option, this tells streamripper to always overwrite 
 If you use the "\-o larger" option, this tells streamripper to overwrite an existing file in the complete directory if the newer file is larger\&.
 .sp
 If you use the "\-o version" option, this tells streamripper to keep both versions, renaming the existing file\&.
+.sp
+With "\-o fingerprint", completed individual tracks are compared locally with existing audio under the resolved station output directory, including subdirectories\&. Incomplete files, symbolic links, the current show file and show files with cue sheets are excluded\&. A high\-confidence near\-identical match discards the new track; other tracks are saved under versioned names without overwriting existing files\&.
+.sp
+This option requires an ffmpeg executable with the Chromaprint muxer\&. If it is unavailable, comparison fails or the background queue is full, a warning is printed and the recording is kept\&. No audio is sent online\&. Fingerprinting is approximate: short, silent, partial or uncertain audio is retained, but false matches and missed duplicates are possible\&. Keep backups when recordings are important\&.
+.sp
+After an interruption or a failed final move (including a destination on another filesystem), files named \&.streamripper\-pending\-* can remain in the incomplete directory\&. Inspect their audio or tags and move them manually to safe filenames\&. Fingerprinting does not apply with \-A or when individual tracks never complete\&.
 .PP
 \-t
 .RS 4
@@ -120,6 +126,14 @@ This is useful for streams that don\'t have meta\-data\&. Because these streams 
 Truncate completed tracks in incomplete directory
 .RE
 When you are not overwriting files in the complete folder, the duplicate files will normally stay in the incomplete folder\&. This option tells streamripper to truncate the files to zero bytes in the incomplete folder if they are a duplicate\&.
+.PP
+\-\-cleanup\-incomplete[=days]
+.RS 4
+Delete old incomplete audio files at startup
+.RE
+Opt in to permanently removing regular \&.mp3, \&.aac, \&.ogg and \&.nsv files in the current incomplete directory whose last modification was at least the specified number of 24\-hour days ago\&. The default is 8 days; for example, use \-\-cleanup\-incomplete=30 to change it\&. Hidden files, including \&.streamripper\-pending\-* recovery files, symlinks, directories and other file types are preserved\&.
+.sp
+Cleanup is attempted once when individual\-track recording starts, not periodically during a long run\&. It is skipped if another updated Streamripper instance is using the same incomplete directory\&. Stop older Streamripper instances and other programs using the directory before enabling cleanup, because they do not participate in this lock\&. Removed files and cleanup errors are reported on standard error\&. This option is not saved in preferences\&.
 .PP
 \-c
 .RS 4
@@ -213,7 +227,12 @@ Write output to stderr instead of stdout
 .RS 4
 Set silence duration
 .RE
-The volume must be less than xsd_min_volume for a period of time greater than this\&.
+A candidate split must contain this much consecutive audio below the configured minimum volume\&.
+.PP
+\-\-xs_min_volume=num
+.RS 4
+Set the silence threshold from 0 to 100 percent of full\-scale sample amplitude\&. A candidate silence is preferred only when all samples in the interval are below this threshold\&. If no candidate meets the threshold, the quietest interval in the configured search window is used\&.
+.RE
 .PP
 \-\-xs_search_window=num:num
 .RS 4
@@ -426,5 +445,5 @@ Icecast
 http://www\&.icecast\&.org
 .RE
 .SH "COPYING"
-Copyright \(co 2000\-2002 Jon Clegg, \(co 2004\-2009 Gregory C\&. Sharp\&. Free use of this software is granted under the terms of the GNU General Public License (GPL)\&.
+Copyright \(co 2000\-2002 Jon Clegg, \(co 2004\-2009 Gregory C\&. Sharp\&. The Streamripper program is distributed under the GNU General Public License, version 2 only (GPL\-2\&.0\-only)\&. See COPYING\&. The source also contains an embedded LGPL\-2\&.1\-or\-later component in libripper/http\&.c; see the license information in the README\&.
 .sp

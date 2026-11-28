@@ -12,6 +12,7 @@ ROOT = pathlib.Path(__file__).resolve().parent
 
 def main():
     executable = pathlib.Path(sys.argv[1]).resolve()
+    fingerprint = len(sys.argv) > 2 and sys.argv[2] == "fingerprint"
     server = subprocess.Popen(
         [sys.executable, str(ROOT / "icy_server.py"), "0",
          str(ROOT / "fixtures" / "test.mp3")],
@@ -29,7 +30,8 @@ def main():
             result = subprocess.run(
                 [str(executable), f"http://127.0.0.1:{port}/stream",
                  "-d", temp, "-s", "-c", "-l", "4", "-k", "0",
-                 "--xs-none", "--with-id3v1", "-a", "show", "--debug"],
+                 "--xs-none", "--with-id3v1", "-a", "show", "--debug",
+                 *(["-o", "fingerprint"] if fingerprint else [])],
                 cwd=temp, env=env, capture_output=True, text=True, timeout=30,
             )
             if result.returncode:

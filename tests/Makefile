@@ -15,7 +15,7 @@ LDLIBS = $(LIBRIPPER_PATH)/libripper.a -lm $(GLIB_LIBS) $(FFMPEG_LIBS) $(EXTRA_L
 
 .PHONY: all test test-e2e clean
 
-all: $(TEST_BUILD)/ffmpeg_stream_test $(TEST_BUILD)/encoding_test $(TEST_BUILD)/core_test fixtures/test.mp3 fixtures/silence.mp3 \
+all: $(TEST_BUILD)/ffmpeg_stream_test $(TEST_BUILD)/encoding_test $(TEST_BUILD)/core_test $(TEST_BUILD)/fingerprint_test fixtures/test.mp3 fixtures/silence.mp3 \
 	fixtures/test.aac fixtures/test.ogg fixtures/test.pls fixtures/test.m3u \
 	fixtures/tagged.mp3 fixtures/unsupported.wav
 
@@ -23,6 +23,7 @@ test: all
 	sh coverage_gate_test.sh
 	$(TEST_BUILD)/encoding_test
 	$(TEST_BUILD)/core_test
+	$(PYTHON) fingerprint_test.py $(TEST_BUILD)/fingerprint_test
 	$(PYTHON) cli_test.py $(STREAMRIPPER)
 	$(TEST_BUILD)/ffmpeg_stream_test fixtures/test.mp3 fixtures/silence.mp3 \
 		fixtures/test.aac fixtures/test.ogg fixtures/tagged.mp3 fixtures/unsupported.wav
@@ -32,6 +33,7 @@ test: all
 		fixtures/test.aac fixtures/test.ogg fixtures/tagged.mp3 fixtures/unsupported.wav
 	$(PYTHON) formats_test.py $(STREAMRIPPER)
 	$(PYTHON) stream_test.py $(STREAMRIPPER)
+	$(PYTHON) stream_test.py $(STREAMRIPPER) fingerprint
 
 test-e2e: fixtures/test.mp3
 	$(PYTHON) podman_test.py $(STREAMRIPPER)
@@ -59,6 +61,10 @@ $(TEST_BUILD)/encoding_test: encoding_test.c $(LIBRIPPER_PATH)/libripper.a
 $(TEST_BUILD)/core_test: core_test.c $(LIBRIPPER_PATH)/libripper.a
 	mkdir -p $(TEST_BUILD)
 	$(CC) $(CFLAGS) $< $(LDLIBS) -Wl,--wrap=pipe -o $@
+
+$(TEST_BUILD)/fingerprint_test: fingerprint_test.c $(LIBRIPPER_PATH)/libripper.a
+	mkdir -p $(TEST_BUILD)
+	$(CC) $(CFLAGS) $< $(LDLIBS) -o $@
 
 $(LIBRIPPER_PATH)/libripper.a:
 	$(MAKE) -C ..
@@ -104,6 +110,6 @@ fixtures/test.m3u:
 	printf '$(CURDIR)/fixtures/test.mp3\n' > fixtures/test.m3u
 
 clean:
-	rm -f ffmpeg_stream_test encoding_test core_test fixtures/test.mp3 fixtures/silence.mp3 \
+	rm -f ffmpeg_stream_test encoding_test core_test fingerprint_test fixtures/test.mp3 fixtures/silence.mp3 \
 		fixtures/test.aac fixtures/test.ogg fixtures/test.pls fixtures/test.m3u \
 		fixtures/tagged.mp3 fixtures/unsupported.wav

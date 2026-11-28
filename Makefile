@@ -20,7 +20,7 @@ LIB_SRCS = $(wildcard libripper/*.c)
 LIB_OBJS = $(LIB_SRCS:libripper/%.c=$(BUILD)/%.o)
 LIB = $(BUILD)/libripper.a
 
-.PHONY: all test test-e2e coverage install clean
+.PHONY: all test test-e2e coverage format format-check install clean
 
 all: $(PROGRAM)
 
@@ -45,6 +45,19 @@ test: $(PROGRAM)
 test-e2e: $(PROGRAM)
 	$(MAKE) -C tests test-e2e STREAMRIPPER=../$(PROGRAM)
 
+format:
+	find console libripper tests -type f \( -name '*.c' -o -name '*.h' \) \
+		-exec clang-format -i {} +
+
+format-check:
+	@command -v clang-format >/dev/null || \
+		{ echo "clang-format is required for format-check" >&2; exit 1; }
+	@status=0; \
+	for file in $$(find console libripper tests -type f \( -name '*.c' -o -name '*.h' \)); do \
+		clang-format --dry-run --Werror "$$file" || status=1; \
+	done; \
+	exit $$status
+
 coverage:
 	$(MAKE) BUILD=build/coverage PROGRAM=build/coverage/streamripper \
 		EXTRA_CFLAGS="--coverage -O0" EXTRA_LDFLAGS="--coverage" all
@@ -65,8 +78,8 @@ coverage:
 	lcov --summary build/coverage/coverage.info --branch-coverage
 	awk -f tests/coverage_gate.awk build/coverage/coverage.info
 
-install: streamripper
-	install -D -m 755 streamripper $(DESTDIR)$(PREFIX)/bin/streamripper
+install: $(PROGRAM)
+	install -D -m 755 $(PROGRAM) $(DESTDIR)$(PREFIX)/bin/streamripper
 	install -D -m 644 streamripper.1 $(DESTDIR)$(PREFIX)/share/man/man1/streamripper.1
 
 clean:

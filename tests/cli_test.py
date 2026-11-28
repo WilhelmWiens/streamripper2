@@ -112,6 +112,15 @@ def check_splitpoint_options(run, home, source):
         assert f"xs_silence_length: {expected_silence}\n" in trace
         assert f"xs_search_window: {expected_first},{expected_second}\n" in trace
 
+    for volume, expected_volume in [("-1", 0), ("101", 100)]:
+        log.unlink(missing_ok=True)
+        result = run(
+            str(source), "-A", "-c", "-M", "1", "--quiet", "--debug",
+            "--xs2", f"--xs-min-volume={volume}",
+        )
+        assert result.returncode == 0 and "error -" not in result.stderr, result.stderr
+        assert f"xs_min_volume: {expected_volume}\n" in log.read_text()
+
 
 def check_index_playlist(executable, home, env, fixture):
     stop = threading.Event()
@@ -199,6 +208,11 @@ def main():
         version = run("-v")
         assert version.returncode == 0 and "Streamripper" in version.stdout
         assert run("--version").returncode == 0
+        fingerprint_option = run("http://example.invalid/", "-o", "fingerprint", "-h")
+        assert fingerprint_option.returncode == 0, fingerprint_option.stderr
+        for option in ("--cleanup-incomplete", "--cleanup-incomplete=12"):
+            result = run("http://example.invalid/", option, "-h")
+            assert result.returncode == 0, result.stderr
 
         cases = [
             (["http://example.invalid/", "-f"], "obsolete"),
@@ -208,6 +222,10 @@ def main():
             (["--quiet", "http://example.invalid/"], "first parameter"),
             (["http://example.invalid/", "--xs-search-window=bad"], "expected num:num"),
             (["http://example.invalid/", "--xs-padding=bad"], "expected num:num"),
+            (["http://example.invalid/", "--cleanup-incomplete=0"], "1 to 365000"),
+            (["http://example.invalid/", "--cleanup-incomplete=-1"], "1 to 365000"),
+            (["http://example.invalid/", "--cleanup-incomplete=12x"], "1 to 365000"),
+            (["http://example.invalid/", "--cleanup-incomplete", "12"], "use --cleanup-incomplete="),
         ]
         for args, message in cases:
             result = run(*args)
@@ -233,6 +251,20 @@ def main():
              "-i", str(fixture), "-c", "copy", str(source)],
             check=True, capture_output=True, timeout=30,
         )
+        incomplete = pathlib.Path(home, "incomplete")
+        incomplete.mkdir(exist_ok=True)
+        old = incomplete / "old.mp3"
+        recent = incomplete / "recent.mp3"
+        for path, days in ((old, 9), (recent, 7)):
+            path.write_bytes(b"partial")
+            timestamp = time.time() - days * 86400
+            os.utime(path, (timestamp, timestamp))
+        result = run(str(source), "-d", home, "-s", "-c", "-M", "1",
+                     "--cleanup-incomplete=12", "--quiet")
+        assert result.returncode == 0 and old.exists(), result.stderr
+        result = run(str(source), "-d", home, "-s", "-c", "-M", "1",
+                     "--cleanup-incomplete", "--quiet")
+        assert result.returncode == 0 and not old.exists() and recent.exists(), result.stderr
         result = run(str(source), "-d", home, "-s", "-c", "-M", "1",
                      "-a", "recording", "--quiet")
         assert result.returncode == 0 and "error -" not in result.stderr, result.stderr

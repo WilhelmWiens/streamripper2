@@ -13,6 +13,15 @@ buffering and preferences. The CLI tests check invalid invocations, splitpoint
 options, timed stops, reconnects, and an HTTP index leading through an M3U
 playlist to an audio stream.
 
+The fingerprint tests generate synthetic audio and require an ffmpeg executable
+with the Chromaprint muxer; matching tests are skipped if it is unavailable.
+They check re-encoding, shifted boundaries, a distinct performance, partial
+and silent audio, queued finalization, and the missing-executable fallback.
+They also exercise cache invalidation, exclusions, lock contention, a full
+queue and recovery from a failed move.
+These fixtures do not establish that real-world fingerprint matches are
+always correct.
+
 Run the non-container tests from the project root:
 
     make test
