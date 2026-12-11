@@ -1,4 +1,4 @@
-%global _version 1.64.6.2
+%global _version 2.0.0
 
 Name:           streamripper2
 Version:        %{_version}
@@ -39,5 +39,5 @@ install -D -m 0644 streamripper2.1 %{buildroot}%{_mandir}/man1/streamripper2.1
 %{_mandir}/man1/streamripper2.1*
 
 %changelog
-* Sat Nov 28 2026 Streamripper contributors - 1.64.6.2-1
+* Sat Nov 28 2026 Streamripper contributors - 2.0.0
 - Package Streamripper for RPM-based distributions.

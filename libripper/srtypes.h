@@ -70,35 +70,6 @@ typedef struct SPLITPOINT_OPTIONSst {
     int xs_padding_2;
 } SPLITPOINT_OPTIONS;
 
-/* Kind of a parse rule; PARSERULE_CMD_NONE ends a rule list */
-enum ParseRuleCmd { PARSERULE_CMD_NONE = 0, PARSERULE_CMD_MATCH, PARSERULE_CMD_SUBST };
-
-/* Option bits of a parse rule */
-enum ParseRuleFlag {
-    PARSERULE_SKIP = 1u << 0,
-    PARSERULE_GLOBAL = 1u << 1,
-    PARSERULE_ICASE = 1u << 2,
-    PARSERULE_SAVE = 1u << 3,
-    PARSERULE_EXCLUDE = 1u << 4
-};
-
-/*
- * Parse_Rule is a single line of the parse rules file
- */
-struct parse_rule {
-    enum ParseRuleCmd cmd;
-    int flags;
-    int artist_idx;
-    int title_idx;
-    int album_idx;
-    int trackno_idx;
-    int year_idx;
-    GRegex *reg;
-    gchar *match;
-    gchar *subst;
-};
-typedef struct parse_rule Parse_Rule;
-
 /*
  * TRACK_INFO is the parsed metadata
  */
@@ -224,10 +195,12 @@ struct global_prefs {
 };
 
 /* Messages for the status callback of rip_manager_start().
-   The callback must NOT call rip_manager_start or rip_manager_stop, that
-   would cause a deadlock. */
+   Callbacks run on the manager's ripping thread and must not call
+   rip_manager_start(), rip_manager_stop(), or rip_manager_free(). Event data
+   is only valid for the duration of the callback. Keep callbacks brief to
+   avoid stalling input. */
 enum RipMessage {
-    RM_UPDATE = 1,     // returns a pointer RIP_MANAGER_INFO struct
+    RM_UPDATE = 1,     // query the current status with rip_manager_get_status()
     RM_ERROR,          // returns the error code
     RM_DONE,           // NULL
     RM_STARTED,        // NULL
@@ -245,101 +218,7 @@ enum RipStatus {
 };
 
 typedef struct RIP_MANAGER_INFOst RIP_MANAGER_INFO;
+typedef struct MetadataParser MetadataParser;
 typedef void (*RIP_MANAGER_CALLBACK)(RIP_MANAGER_INFO *rmi, enum RipMessage message, void *data);
-struct RIP_MANAGER_INFOst {
-    STREAM_PREFS *prefs;
-    bool cleanup_incomplete_attempted;
-    char streamname[MAX_STREAMNAME_LEN];
-    char server_name[MAX_SERVER_LEN];
-    char stream_source_url[MAX_URL_LEN];
-    uint64_t filesize;
-    enum RipStatus status;
-    int meta_interval;
-
-    /* Bitrate as reported by http header */
-    int http_bitrate;
-
-    /* Bitrate detected in first frame */
-    int detected_bitrate;
-
-    /* Bitrate used to compute buffer size */
-    int bitrate;
-
-    /* it's not the filename, it's the trackname */
-    char filename[SR_MAX_PATH];
-
-    /* Write to the abort pipe to exit select() of the ripping thread */
-    int abort_pipe[2];
-
-    /* Is rip manager active? */
-    int started;
-    GMutex started_lock;
-    GCond started_cond;
-    bool started_signaled;
-
-    /* Info from stream http header. */
-    SR_HTTP_HEADER http_info;
-
-    /* Socket for connection to stream */
-    HSOCKET stream_sock;
-
-    /* FFmpeg-backed media input */
-    FFmpegStream *ffmpeg_stream;
-
-    /* Handle to ripping thread */
-    GThread *hthread_ripper;
-
-    /* Callback function */
-    RIP_MANAGER_CALLBACK status_callback;
-
-    /* Bytes ripped is stored to send to callback, also used to decide
-       when to stop based on bytes ripped. */
-    uint64_t bytes_ripped;
-    uint64_t megabytes_ripped;
-
-    /* Should we write a file for this track? */
-    bool write_data;
-
-    /* Title & artist info */
-    TRACK_INFO old_track;     /* The track that's being ripped now */
-    TRACK_INFO new_track;     /* The track that's gonna start soon */
-    TRACK_INFO current_track; /* The metadata as I'm parsing it */
-
-    /* After the first buffer, we collect statistics about the stream */
-    int ripstream_first_time_through;
-
-    /* What is the title if there is no metadata? */
-    char no_meta_name[MAX_TRACK_LEN];
-
-    /* A temporary buffer used by ripstream.c */
-    char *getbuffer;
-    size_t getbuffer_size;
-
-    /* A counter that keeps track of how many more blocks to read before
-       we can do silence detection.  Used by ripstream.c */
-    int find_silence;
-
-    /* Keep track of bytes ripped, to use by cue sheet to compute time. */
-    unsigned int cue_sheet_bytes;
-
-    /* Keep track of how many tracks we have ripped */
-    unsigned int track_count;
-
-    /* The circular buffer */
-    CBUF2 cbuf2;
-
-    /* CBuf size variables.  Used by ripstream.c */
-    int cbuf2_size;           /* blocks */
-    int rw_start_to_cb_end;   /* bytes */
-    int rw_start_to_sw_start; /* milliseconds */
-    int rw_end_to_cb_end;     /* bytes */
-    int mic_to_cb_end;        /* blocks */
-
-    /* Private data used by filelib.c */
-    FILELIB_INFO filelib_info;
-
-    /* Private data used by parse.c */
-    Parse_Rule *parse_rules;
-};
 
 #endif //__SRIPPER_H__

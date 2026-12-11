@@ -55,7 +55,7 @@ static const char *const prefs_version_strings[PREFS_VERSION_COUNT] = {
 };
 
 /* Preference file versions */
-#define PREFS_VERSION_CURRENT "1.64.5"
+#define PREFS_VERSION_CURRENT "2.0.0"
 
 /******************************************************************************
  * Private function protoypes
@@ -200,7 +200,7 @@ void prefs_save(void) {
     /* Write to file */
     /* RMK: We use glib string encoding for conversion of the filename
     rather than --codeset-filesys here. */
-    fp = fopen(prefs_fn, "w");
+    fp = g_fopen(prefs_fn, "w");
     if (fp) {
         debug_printf("Writing, len = %d\n", keyfile_contents_len);
         fwrite(keyfile_contents, 1, keyfile_contents_len, fp);
@@ -316,7 +316,6 @@ void debug_stream_prefs(STREAM_PREFS *prefs) {
 static enum PrefsVersion string_to_prefs_version(char *str) {
     int i;
 
-    /* If there is no version string, then the version is "1.63-beta-2". */
     if (!str)
         return PREFS_VERSION_1_63_BETA_2;
 
@@ -345,7 +344,6 @@ static void prefs_get_stream_defaults(STREAM_PREFS *prefs) {
     prefs->rules_file[0] = 0;
     prefs->maxMB_rip_size = 0;
     prefs->flags = OPT_AUTO_RECONNECT | OPT_SEPARATE_DIRS |
-                   /* OPT_ADD_ID3V1 | -- removed starting 1.62-beta-2 */
                    OPT_ADD_ID3V2 | OPT_INDIVIDUAL_TRACKS;
     strcpy(prefs->useragent, DEFAULT_USER_AGENT);
 
@@ -356,11 +354,11 @@ static void prefs_get_stream_defaults(STREAM_PREFS *prefs) {
     prefs->sp_opt.xs_search_window_1 = 6000;
     prefs->sp_opt.xs_search_window_2 = 6000;
     prefs->sp_opt.xs_offset = 0;
-    prefs->sp_opt.xs_padding_1 = 0; /* Changed from 300 to 0 vers. 1.64.5 */
-    prefs->sp_opt.xs_padding_2 = 0; /* Changed from 300 to 0 vers. 1.64.5 */
+    prefs->sp_opt.xs_padding_1 = 0;
+    prefs->sp_opt.xs_padding_2 = 0;
 
     prefs->timeout = 15;
-    prefs->dropcount = 1; /* Changed from 0 to 1 in version 1.63-beta-8 */
+    prefs->dropcount = 1;
 
     prefs->count_start = 0;
     prefs->cleanup_incomplete_days = 0;

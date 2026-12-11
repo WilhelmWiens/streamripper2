@@ -16,7 +16,8 @@ LDLIBS = $(LIBRIPPER_PATH)/libripper.a -lm $(GLIB_LIBS) $(FFMPEG_LIBS) $(EXTRA_L
 
 .PHONY: all test test-e2e clean
 
-all: $(TEST_BUILD)/ffmpeg_stream_test $(TEST_BUILD)/encoding_test $(TEST_BUILD)/core_test $(TEST_BUILD)/fingerprint_test fixtures/test.mp3 fixtures/silence.mp3 \
+all: $(TEST_BUILD)/ffmpeg_stream_test $(TEST_BUILD)/encoding_test $(TEST_BUILD)/core_test \
+	$(TEST_BUILD)/ripstream_test $(TEST_BUILD)/fingerprint_test fixtures/test.mp3 fixtures/silence.mp3 \
 	fixtures/test.aac fixtures/test.ogg fixtures/test.pls fixtures/test.m3u \
 	fixtures/tagged.mp3 fixtures/unsupported.wav
 
@@ -24,6 +25,7 @@ test: all
 	sh coverage_gate_test.sh
 	$(TEST_BUILD)/encoding_test
 	$(TEST_BUILD)/core_test
+	$(TEST_BUILD)/ripstream_test
 	$(PYTHON) fingerprint_test.py $(TEST_BUILD)/fingerprint_test
 	$(PYTHON) cli_test.py $(STREAMRIPPER)
 	$(TEST_BUILD)/ffmpeg_stream_test fixtures/test.mp3 fixtures/silence.mp3 \
@@ -62,6 +64,10 @@ $(TEST_BUILD)/encoding_test: encoding_test.c $(LIBRIPPER_PATH)/libripper.a
 $(TEST_BUILD)/core_test: core_test.c $(LIBRIPPER_PATH)/libripper.a
 	mkdir -p $(TEST_BUILD)
 	$(CC) $(CFLAGS) $< $(LDLIBS) -Wl,--wrap=pipe -o $@
+
+$(TEST_BUILD)/ripstream_test: ripstream_test.c $(LIBRIPPER_PATH)/libripper.a
+	mkdir -p $(TEST_BUILD)
+	$(CC) $(CFLAGS) $< $(LDLIBS) -o $@
 
 $(TEST_BUILD)/fingerprint_test: fingerprint_test.c $(LIBRIPPER_PATH)/libripper.a
 	mkdir -p $(TEST_BUILD)
@@ -111,6 +117,7 @@ fixtures/test.m3u:
 	printf '$(CURDIR)/fixtures/test.mp3\n' > fixtures/test.m3u
 
 clean:
-	rm -f ffmpeg_stream_test encoding_test core_test fingerprint_test fixtures/test.mp3 fixtures/silence.mp3 \
+	rm -f ffmpeg_stream_test encoding_test core_test ripstream_test fingerprint_test \
+		fixtures/test.mp3 fixtures/silence.mp3 \
 		fixtures/test.aac fixtures/test.ogg fixtures/test.pls fixtures/test.m3u \
 		fixtures/tagged.mp3 fixtures/unsupported.wav

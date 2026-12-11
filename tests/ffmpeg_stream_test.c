@@ -380,7 +380,7 @@ static void check_stream(const char *path, enum ContentType expected_content_typ
     FFmpegStream *stream = NULL;
     FFmpegStreamConfig config;
     FFmpegStreamInfo info;
-    volatile int running = 1;
+    gint running = 1;
     char buffer[1024];
     size_t received = 0;
     error_code result;
@@ -403,7 +403,7 @@ static void check_playlist_and_errors(const char *audio_path, const char *unsupp
     FFmpegStream *stream = NULL;
     FFmpegStreamConfig config = {0};
     FFmpegStreamInfo info;
-    volatile int running = 1;
+    gint running = 1;
     gchar *dir = g_dir_make_tmp("streamripper-playlist-XXXXXX", NULL);
     gchar *audio = g_build_filename(dir, "audio.mp3", NULL);
     gchar *playlist = g_build_filename(dir, "station.m3u", NULL);
@@ -527,9 +527,9 @@ static void check_playlist_and_errors(const char *audio_path, const char *unsupp
     config.url = missing;
     assert(ffmpeg_stream_open(&stream, &config, &info) != SR_SUCCESS);
     assert(!stream);
-    running = 0;
+    g_atomic_int_set(&running, 0);
     assert(ffmpeg_stream_open(&stream, &config, &info) == SR_ERROR_ABORT_PIPE_SIGNALLED);
-    running = 1;
+    g_atomic_int_set(&running, 1);
     assert(g_file_set_contents(playlist, "#EXTM3U\n# no tracks\n", -1, NULL));
     config.url = playlist;
     assert(ffmpeg_stream_open(&stream, &config, &info) != SR_SUCCESS);
@@ -643,7 +643,7 @@ int main(int argc, char **argv) {
     FFmpegStream *stream = NULL;
     FFmpegStreamConfig config;
     FFmpegStreamInfo info;
-    volatile int running = 1;
+    gint running = 1;
     int packets = 0;
     unsigned char *split_data;
     long split_size;

@@ -21,15 +21,18 @@
 #include "http.h"
 #include "mchar.h" /* for substrn_until, etc. */
 #include "debug.h"
+#include "version.h"
 
 /******************************************************************************
  * Function prototypes
  *****************************************************************************/
 static char *make_auth_header(const char *header_name, const char *username, const char *password);
-static error_code http_get_pls(RIP_MANAGER_INFO *rmi, HSOCKET *sock, SR_HTTP_HEADER *info);
-static error_code http_get_m3u(RIP_MANAGER_INFO *rmi, HSOCKET *sock, SR_HTTP_HEADER *info);
-static error_code http_get_sc_header(RIP_MANAGER_INFO *rmi, const char *url, HSOCKET *sock,
-                                     SR_HTTP_HEADER *info);
+static error_code http_get_pls(int abort_fd, uint32_t timeout_seconds, HSOCKET *sock,
+                               SR_HTTP_HEADER *info);
+static error_code http_get_m3u(int abort_fd, uint32_t timeout_seconds, HSOCKET *sock,
+                               SR_HTTP_HEADER *info);
+static error_code http_get_sc_header(int abort_fd, uint32_t timeout_seconds, const char *url,
+                                     HSOCKET *sock, SR_HTTP_HEADER *info);
 static error_code http_parse_url(const char *url, URLINFO *urlinfo);
 
 /******************************************************************************
@@ -43,8 +46,8 @@ static error_code http_parse_url(const char *url, URLINFO *urlinfo);
  *****************************************************************************/
 /* Connect to a shoutcast type stream, leaves when it's about to
    get the header info */
-error_code http_sc_connect(RIP_MANAGER_INFO *rmi, HSOCKET *sock, const char *url,
-                           SR_HTTP_HEADER *info, char *useragent) {
+error_code http_sc_connect(int abort_fd, uint32_t timeout_seconds, HSOCKET *sock, const char *url,
+                           SR_HTTP_HEADER *info, const char *useragent) {
     char headbuf[MAX_HEADER_LEN];
     URLINFO url_info;
     int ret;
@@ -77,14 +80,15 @@ error_code http_sc_connect(RIP_MANAGER_INFO *rmi, HSOCKET *sock, const char *url
         }
 
         debug_printf("http_sc_connect(): calling http_get_sc_header\n");
-        if ((ret = http_get_sc_header(rmi, url, sock, info)) != SR_SUCCESS)
+        if ((ret = http_get_sc_header(abort_fd, timeout_seconds, url, sock, info)) != SR_SUCCESS)
             return ret;
 
         if (*info->http_location) {
             /* RECURSIVE CASE */
             debug_printf("Redirecting: %s\n", info->http_location);
             url = info->http_location;
-            return http_sc_connect(rmi, sock, info->http_location, info, useragent);
+            return http_sc_connect(abort_fd, timeout_seconds, sock, info->http_location, info,
+                                   useragent);
         } else {
             break;
         }
@@ -173,7 +177,7 @@ static error_code http_parse_url(const char *url, URLINFO *urlinfo) {
     return SR_SUCCESS;
 }
 
-error_code http_construct_sc_request(const char *url, char *buffer, char *useragent) {
+error_code http_construct_sc_request(const char *url, char *buffer, const char *useragent) {
     int ret;
     URLINFO ui;
     char hostport[1 + 10 + 1];
@@ -464,7 +468,8 @@ Title1=(#1 - 530/18385) GCS hit radio
 Length1=-1
 Version=2
 */
-static error_code http_get_pls(RIP_MANAGER_INFO *rmi, HSOCKET *sock, SR_HTTP_HEADER *info) {
+static error_code http_get_pls(int abort_fd, uint32_t timeout_seconds, HSOCKET *sock,
+                               SR_HTTP_HEADER *info) {
     int s;
     size_t bytes;
     error_code rc;
@@ -473,7 +478,7 @@ static error_code http_get_pls(RIP_MANAGER_INFO *rmi, HSOCKET *sock, SR_HTTP_HEA
     char title_buf[MAX_PLS_LEN];
 
     debug_printf("Reading pls\n");
-    rc = socklib_recvall(rmi, sock, buf, MAX_PLS_LEN, rmi->prefs->timeout, &bytes);
+    rc = socklib_recvall(abort_fd, sock, buf, MAX_PLS_LEN, timeout_seconds, &bytes);
     if (rc != SR_SUCCESS)
         return rc;
     if (bytes == 0 || bytes == MAX_PLS_LEN) {
@@ -537,14 +542,15 @@ static error_code http_get_pls(RIP_MANAGER_INFO *rmi, HSOCKET *sock, SR_HTTP_HEA
 #EXTINF:111,3rd Bass - Al z A-B-Cee z
 mp3/3rd Bass/3rd bass - Al z A-B-Cee z.mp3
 */
-static error_code http_get_m3u(RIP_MANAGER_INFO *rmi, HSOCKET *sock, SR_HTTP_HEADER *info) {
+static error_code http_get_m3u(int abort_fd, uint32_t timeout_seconds, HSOCKET *sock,
+                               SR_HTTP_HEADER *info) {
     size_t bytes;
     error_code rc;
     char buf[MAX_M3U_LEN];
     char *p;
 
     debug_printf("Reading m3u\n");
-    rc = socklib_recvall(rmi, sock, buf, MAX_M3U_LEN, rmi->prefs->timeout, &bytes);
+    rc = socklib_recvall(abort_fd, sock, buf, MAX_M3U_LEN, timeout_seconds, &bytes);
     if (rc != SR_SUCCESS)
         return rc;
     if (bytes == 0 || bytes == MAX_M3U_LEN) {
@@ -575,12 +581,12 @@ static error_code http_get_m3u(RIP_MANAGER_INFO *rmi, HSOCKET *sock, SR_HTTP_HEA
     return SR_ERROR_CANT_PARSE_M3U;
 }
 
-static error_code http_get_sc_header(RIP_MANAGER_INFO *rmi, const char *url, HSOCKET *sock,
-                                     SR_HTTP_HEADER *info) {
+static error_code http_get_sc_header(int abort_fd, uint32_t timeout_seconds, const char *url,
+                                     HSOCKET *sock, SR_HTTP_HEADER *info) {
     int ret;
     char headbuf[MAX_HEADER_LEN] = {'\0'};
 
-    ret = socklib_read_header(rmi, sock, headbuf, MAX_HEADER_LEN);
+    ret = socklib_read_header(abort_fd, sock, headbuf, MAX_HEADER_LEN);
     if (ret != SR_SUCCESS) {
         debug_printf("socklib_read_header failed\n");
         return ret;
@@ -592,13 +598,13 @@ static error_code http_get_sc_header(RIP_MANAGER_INFO *rmi, const char *url, HSO
     }
 
     if (info->content_type == CONTENT_TYPE_PLS) {
-        ret = http_get_pls(rmi, sock, info);
+        ret = http_get_pls(abort_fd, timeout_seconds, sock, info);
         if (ret != SR_SUCCESS) {
             debug_printf("http_get_pls failed\n");
             return ret;
         }
     } else if (info->content_type == CONTENT_TYPE_M3U) {
-        ret = http_get_m3u(rmi, sock, info);
+        ret = http_get_m3u(abort_fd, timeout_seconds, sock, info);
         if (ret != SR_SUCCESS) {
             debug_printf("http_get_m3u failed\n");
             return ret;

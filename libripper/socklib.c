@@ -88,8 +88,7 @@ void socklib_close(HSOCKET *socket_handle) {
     socket_handle->closed = true;
 }
 
-error_code socklib_read_header(RIP_MANAGER_INFO *rmi, HSOCKET *socket_handle, char *buffer,
-                               int size) {
+error_code socklib_read_header(int abort_fd, HSOCKET *socket_handle, char *buffer, int size) {
     int i;
     int ret;
     char *t;
@@ -101,7 +100,7 @@ error_code socklib_read_header(RIP_MANAGER_INFO *rmi, HSOCKET *socket_handle, ch
     for (i = 0; i < size; i++) {
         size_t received;
 
-        ret = socklib_recvall(rmi, socket_handle, &buffer[i], 1, 0, &received);
+        ret = socklib_recvall(abort_fd, socket_handle, &buffer[i], 1, 0, &received);
         if (ret != SR_SUCCESS) {
             return ret;
         }
@@ -133,29 +132,32 @@ error_code socklib_read_header(RIP_MANAGER_INFO *rmi, HSOCKET *socket_handle, ch
     return SR_SUCCESS;
 }
 
-error_code socklib_recvall(RIP_MANAGER_INFO *rmi, HSOCKET *socket_handle, char *buffer, int size,
-                           int timeout, size_t *received) {
+error_code socklib_recvall(int abort_fd, HSOCKET *socket_handle, char *buffer, int size,
+                           uint32_t timeout_seconds, size_t *received) {
     int ret = 0, read = 0;
     int sock;
+    int max_fd;
     fd_set fds;
     struct timeval tv;
 
     if (received)
         *received = 0;
     sock = socket_handle->s;
-    FD_ZERO(&fds);
+    max_fd = sock;
+    if (abort_fd > max_fd)
+        max_fd = abort_fd;
     while (size) {
         if (socket_handle->closed)
             return SR_ERROR_SOCKET_CLOSED;
 
-        if (timeout > 0) {
-            /* Wait up to 'timeout' seconds for data on socket to be
-               ready for read */
-            FD_SET(rmi->abort_pipe[0], &fds);
+        if (timeout_seconds > 0 || abort_fd >= 0) {
+            FD_ZERO(&fds);
             FD_SET(sock, &fds);
-            tv.tv_sec = timeout;
+            if (abort_fd >= 0)
+                FD_SET(abort_fd, &fds);
+            tv.tv_sec = timeout_seconds;
             tv.tv_usec = 0;
-            ret = select(sock + 1, &fds, NULL, NULL, &tv);
+            ret = select(max_fd + 1, &fds, NULL, NULL, timeout_seconds > 0 ? &tv : NULL);
             if (ret == -1) {
                 /* select() failed, e.g. the player was killed while ripping */
                 return SR_ERROR_SELECT_FAILED;
@@ -165,7 +167,7 @@ error_code socklib_recvall(RIP_MANAGER_INFO *rmi, HSOCKET *socket_handle, char *
             }
         }
 
-        if (FD_ISSET(rmi->abort_pipe[0], &fds)) {
+        if (abort_fd >= 0 && ret > 0 && FD_ISSET(abort_fd, &fds)) {
             debug_printf("socklib_recvall detected write to abort pipe.\n");
             return SR_ERROR_ABORT_PIPE_SIGNALLED;
         }

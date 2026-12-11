@@ -18,9 +18,21 @@
 #include "parse.h"
 #include "prefs.h"
 #include "rip_manager.h"
-#include "ripstream.h"
+#include "rip_manager_internal.h"
 #include "socklib.h"
 #include <glib/gstdio.h>
+
+static void init_metadata_parser(RIP_MANAGER_INFO *rmi, const char *rules_file) {
+    assert(metadata_parser_init(&rmi->metadata_parser, rules_file) == SR_SUCCESS);
+}
+
+static void parse_metadata(RIP_MANAGER_INFO *rmi, TRACK_INFO *track) {
+    metadata_parser_parse(rmi->metadata_parser, track);
+}
+
+static void parser_free(RIP_MANAGER_INFO *rmi) {
+    metadata_parser_free(&rmi->metadata_parser);
+}
 
 static int fail_pipe;
 int __real_pipe(int pipefd[2]);
@@ -248,20 +260,27 @@ static void test_socket_timeout_and_abort(void) {
     char buffer[8];
     size_t received = 1;
 
-    assert(pipe(rmi.abort_pipe) == 0);
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+    assert(pipe(rmi.abort_pipe) == 0);
     handle.s = pair[0];
-    assert(socklib_recvall(&rmi, &handle, buffer, sizeof(buffer), 1, NULL) == SR_ERROR_TIMEOUT);
+    assert(socklib_recvall(rmi.abort_pipe[0], &handle, buffer, sizeof(buffer), 1, NULL) ==
+           SR_ERROR_TIMEOUT);
     assert(write(rmi.abort_pipe[1], "x", 1) == 1);
-    assert(socklib_recvall(&rmi, &handle, buffer, sizeof(buffer), 1, NULL) ==
+    assert(socklib_recvall(rmi.abort_pipe[0], &handle, buffer, sizeof(buffer), 1, NULL) ==
+           SR_ERROR_ABORT_PIPE_SIGNALLED);
+    assert(read(rmi.abort_pipe[0], buffer, 1) == 1);
+    assert(write(rmi.abort_pipe[1], "x", 1) == 1);
+    assert(socklib_recvall(rmi.abort_pipe[0], &handle, buffer, sizeof(buffer), 0, NULL) ==
            SR_ERROR_ABORT_PIPE_SIGNALLED);
     assert(read(rmi.abort_pipe[0], buffer, 1) == 1);
     assert(close(pair[1]) == 0);
-    assert(socklib_recvall(&rmi, &handle, buffer, sizeof(buffer), 0, &received) == SR_SUCCESS);
+    assert(socklib_recvall(rmi.abort_pipe[0], &handle, buffer, sizeof(buffer), 0, &received) ==
+           SR_SUCCESS);
     assert(received == 0);
     socklib_close(&handle);
     assert(socklib_sendall(&handle, buffer, 1, NULL) == SR_ERROR_SOCKET_CLOSED);
-    assert(socklib_read_header(&rmi, &handle, buffer, sizeof(buffer)) == SR_ERROR_SOCKET_CLOSED);
+    assert(socklib_read_header(rmi.abort_pipe[0], &handle, buffer, sizeof(buffer)) ==
+           SR_ERROR_SOCKET_CLOSED);
     assert(close(rmi.abort_pipe[0]) == 0);
     assert(close(rmi.abort_pipe[1]) == 0);
 
@@ -270,7 +289,7 @@ static void test_socket_timeout_and_abort(void) {
     handle.closed = false;
     assert(write(pair[1], "HTTP", 4) == 4);
     assert(shutdown(pair[1], SHUT_WR) == 0);
-    assert(socklib_read_header(&rmi, &handle, buffer, sizeof(buffer)) == SR_ERROR_NO_HTTP_HEADER);
+    assert(socklib_read_header(-1, &handle, buffer, sizeof(buffer)) == SR_ERROR_NO_HTTP_HEADER);
     socklib_close(&handle);
     assert(close(pair[1]) == 0);
 
@@ -278,7 +297,7 @@ static void test_socket_timeout_and_abort(void) {
     handle.s = pair[0];
     handle.closed = false;
     assert(write(pair[1], "01234567", 8) == 8);
-    assert(socklib_read_header(&rmi, &handle, buffer, sizeof(buffer)) == SR_ERROR_NO_HTTP_HEADER);
+    assert(socklib_read_header(-1, &handle, buffer, sizeof(buffer)) == SR_ERROR_NO_HTTP_HEADER);
     socklib_close(&handle);
     assert(close(pair[1]) == 0);
 
@@ -287,9 +306,8 @@ static void test_socket_timeout_and_abort(void) {
     handle.s = pair[0];
     handle.closed = false;
     assert(close(pair[0]) == 0);
-    assert(socklib_recvall(&rmi, &handle, buffer, sizeof(buffer), 0, NULL) == SR_ERROR_RECV_FAILED);
-    assert(socklib_recvall(&rmi, &handle, buffer, sizeof(buffer), 1, NULL) ==
-           SR_ERROR_SELECT_FAILED);
+    assert(socklib_recvall(-1, &handle, buffer, sizeof(buffer), 0, NULL) == SR_ERROR_RECV_FAILED);
+    assert(socklib_recvall(-1, &handle, buffer, sizeof(buffer), 1, NULL) == SR_ERROR_SELECT_FAILED);
     assert(socklib_sendall(&handle, buffer, 1, NULL) == SR_ERROR_SEND_FAILED);
     assert(close(pair[1]) == 0);
     assert(close(rmi.abort_pipe[0]) == 0);
@@ -304,13 +322,13 @@ static void test_socket_timeout_and_abort(void) {
     assert(getsockname(bound, (struct sockaddr *)&address, &address_len) == 0);
     assert(socklib_open(&handle, "127.0.0.1", ntohs(address.sin_port)) == SR_ERROR_CONNECT_FAILED);
     assert(socklib_open(&handle, "localhost", ntohs(address.sin_port)) == SR_ERROR_CONNECT_FAILED);
-    rmi.prefs = &prefs;
-    assert(http_sc_connect(&rmi, &handle, "http://example.com:0/", &info, "test") ==
+    assert(http_sc_connect(-1, prefs.timeout, &handle, "http://example.com:0/", &info, "test") ==
            SR_ERROR_PARSE_FAILURE);
     {
         char url[128];
         g_snprintf(url, sizeof(url), "http://127.0.0.1:%u/", ntohs(address.sin_port));
-        assert(http_sc_connect(&rmi, &handle, url, &info, "test") == SR_ERROR_CONNECT_FAILED);
+        assert(http_sc_connect(-1, prefs.timeout, &handle, url, &info, "test") ==
+               SR_ERROR_CONNECT_FAILED);
     }
     assert(close(bound) == 0);
 }
@@ -436,11 +454,11 @@ static void test_http_playlists(void) {
     assert(listen(server.listener, 4) == 0);
     assert(pipe(rmi.abort_pipe) == 0);
     prefs.timeout = 2;
-    rmi.prefs = &prefs;
     thread = g_thread_new("http-test", serve_http_playlists, &server);
     for (i = 0; i < G_N_ELEMENTS(cases); i++) {
         g_snprintf(url, sizeof(url), "http://127.0.0.1:%u/%s", server.port, cases[i].path);
-        assert(http_sc_connect(&rmi, &socket_handle, url, &info, "test") == cases[i].result);
+        assert(http_sc_connect(rmi.abort_pipe[0], prefs.timeout, &socket_handle, url, &info,
+                               "test") == cases[i].result);
         if (cases[i].result == SR_SUCCESS)
             assert(info.content_type == CONTENT_TYPE_MP3);
         socklib_close(&socket_handle);
@@ -1043,15 +1061,18 @@ static void record_track_event(RIP_MANAGER_INFO *rmi, enum RipMessage message, v
 }
 
 static void record_done_event(RIP_MANAGER_INFO *rmi, enum RipMessage message, void *data) {
-    (void)rmi;
     (void)data;
-    if (message == RM_DONE)
+    if (message == RM_DONE) {
+        RIP_MANAGER_STATUS status;
+        assert(rip_manager_get_status(rmi, &status) == SR_SUCCESS);
         g_async_queue_push(done_events, GINT_TO_POINTER(1));
+    }
 }
 
 static void test_manager_shutdown_after_failure(void) {
     RIP_MANAGER_INFO *rmi = NULL;
     STREAM_PREFS prefs = {0};
+    RIP_MANAGER_STATUS status;
     int read_fd, write_fd;
 
     done_events = g_async_queue_new();
@@ -1062,338 +1083,21 @@ static void test_manager_shutdown_after_failure(void) {
     assert(rip_manager_start(&rmi, &prefs, record_done_event) == SR_ERROR_CREATE_PIPE_FAILED);
     assert(!rmi && !fail_pipe);
     assert(rip_manager_start(&rmi, &prefs, record_done_event) == SR_SUCCESS);
+    assert(rip_manager_get_status(rmi, &status) == SR_SUCCESS);
+    assert(status.status == RM_STATUS_NONE);
+    assert(rip_manager_get_status(NULL, &status) == SR_ERROR_INVALID_PARAM);
+    assert(rip_manager_get_status(rmi, NULL) == SR_ERROR_INVALID_PARAM);
     assert(g_async_queue_timeout_pop(done_events, 10 * G_USEC_PER_SEC));
     read_fd = rmi->abort_pipe[0];
     write_fd = rmi->abort_pipe[1];
     rip_manager_stop(rmi);
-    assert(!rmi->hthread_ripper && !rmi->parse_rules);
+    assert(!rmi->hthread_ripper && !rmi->metadata_parser);
     assert(fcntl(read_fd, F_GETFD) == -1 && errno == EBADF);
     assert(fcntl(write_fd, F_GETFD) == -1 && errno == EBADF);
     rip_manager_stop(rmi);
-    free(rmi);
+    rip_manager_free(rmi);
     g_async_queue_unref(done_events);
     done_events = NULL;
-}
-
-static void test_raw_stream_metadata(void) {
-    static const char *titles[] = {"StreamTitle='Artist - Song';", "StreamTitle=' Artist - Song '",
-                                   "StreamTitle=' Artist - Song"};
-    size_t i;
-
-    {
-        RIP_MANAGER_INFO rmi = {0};
-        STREAM_PREFS prefs = {0};
-        char metadata[32] = "StreamTitle='Artist - Song";
-        unsigned char length = sizeof(metadata) / 16;
-        int pair[2];
-
-        memset(metadata + strlen(metadata), 'x', sizeof(metadata) - strlen(metadata));
-        assert(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
-        rmi.stream_sock.s = pair[0];
-        rmi.meta_interval = 8;
-        rmi.http_info.content_type = CONTENT_TYPE_MP3;
-        rmi.http_bitrate = 128;
-        rmi.find_silence = -1;
-        rmi.prefs = &prefs;
-        rmi.status_callback = record_track_event;
-        init_metadata_parser(&rmi, NULL);
-        assert(ripstream_init(&rmi) == SR_SUCCESS);
-        assert(write(pair[1], "12345678", 8) == 8);
-        assert(write(pair[1], &length, 1) == 1);
-        assert(write(pair[1], metadata, sizeof(metadata)) == sizeof(metadata));
-        assert(ripstream_rip(&rmi) == SR_SUCCESS);
-        assert(!strcmp(rmi.current_track.artist, "Artist"));
-        assert(!strcmp(rmi.current_track.title, "Songxxxxxx"));
-        ripstream_clear(&rmi);
-        parser_free(&rmi);
-        assert(close(pair[0]) == 0 && close(pair[1]) == 0);
-    }
-
-    for (i = 0; i < G_N_ELEMENTS(titles); i++) {
-        RIP_MANAGER_INFO rmi = {0};
-        STREAM_PREFS prefs = {0};
-        char metadata[32] = {0};
-        unsigned char length = sizeof(metadata) / 16;
-        int pair[2];
-
-        assert(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
-        rmi.stream_sock.s = pair[0];
-        rmi.meta_interval = 8;
-        rmi.http_info.content_type = CONTENT_TYPE_MP3;
-        rmi.http_bitrate = 128;
-        rmi.find_silence = -1;
-        rmi.prefs = &prefs;
-        rmi.status_callback = record_track_event;
-        init_metadata_parser(&rmi, NULL);
-        assert(ripstream_init(&rmi) == SR_SUCCESS);
-        g_strlcpy(metadata, titles[i], sizeof(metadata));
-        assert(write(pair[1], "12345678", 8) == 8);
-        assert(write(pair[1], &length, 1) == 1);
-        assert(write(pair[1], metadata, sizeof(metadata)) == sizeof(metadata));
-        assert(ripstream_rip(&rmi) == SR_SUCCESS);
-        assert(rmi.bitrate == 128 && !rmi.ripstream_first_time_through);
-        assert(rmi.current_track.have_track_info);
-        assert(!strcmp(rmi.current_track.artist, "Artist"));
-        assert(!strcmp(rmi.current_track.title, "Song"));
-        assert(rmi.find_silence == -1);
-        assert(write(pair[1], "abcdefgh", 8) == 8);
-        assert(write(pair[1], &length, 1) == 1);
-        assert(write(pair[1], metadata, sizeof(metadata)) == sizeof(metadata));
-        assert(ripstream_rip(&rmi) == SR_SUCCESS);
-        assert(!strcmp(rmi.current_track.title, "Song"));
-        assert(rmi.find_silence == -1);
-        length = 0;
-        assert(write(pair[1], "abcdefgh", 8) == 8);
-        assert(write(pair[1], &length, 1) == 1);
-        assert(ripstream_rip(&rmi) == SR_SUCCESS);
-        assert(!rmi.current_track.have_track_info && rmi.find_silence == -1);
-        ripstream_clear(&rmi);
-        parser_free(&rmi);
-        assert(close(pair[0]) == 0);
-        assert(close(pair[1]) == 0);
-    }
-
-    for (i = 0; i < 3; i++) {
-        static const char *empty_metadata[] = {"StreamTitle='';", "StreamTitle=' '",
-                                               "StreamUrl='url';"};
-        RIP_MANAGER_INFO rmi = {0};
-        STREAM_PREFS prefs = {0};
-        char metadata[32] = {0};
-        unsigned char length = sizeof(metadata) / 16;
-        int pair[2];
-
-        assert(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
-        rmi.stream_sock.s = pair[0];
-        rmi.meta_interval = 8;
-        rmi.http_info.content_type = CONTENT_TYPE_MP3;
-        rmi.find_silence = -1;
-        rmi.prefs = &prefs;
-        rmi.status_callback = record_track_event;
-        init_metadata_parser(&rmi, NULL);
-        assert(ripstream_init(&rmi) == SR_SUCCESS);
-        g_strlcpy(metadata, empty_metadata[i], sizeof(metadata));
-        assert(write(pair[1], "12345678", 8) == 8);
-        assert(write(pair[1], &length, 1) == 1);
-        assert(write(pair[1], metadata, sizeof(metadata)) == sizeof(metadata));
-        assert(ripstream_rip(&rmi) == SR_SUCCESS);
-        assert(rmi.current_track.have_track_info);
-        assert(!rmi.current_track.artist[0] && !rmi.current_track.title[0]);
-        assert(rmi.find_silence == -1);
-        ripstream_clear(&rmi);
-        parser_free(&rmi);
-        assert(close(pair[0]) == 0);
-        assert(close(pair[1]) == 0);
-    }
-
-    for (i = 0; i < 3; i++) {
-        RIP_MANAGER_INFO rmi = {0};
-        STREAM_PREFS prefs = {0};
-        unsigned char length = i == 0 ? 255 : 1;
-        int pair[2];
-
-        assert(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
-        rmi.stream_sock.s = pair[0];
-        rmi.meta_interval = 8;
-        rmi.http_info.content_type = CONTENT_TYPE_MP3;
-        rmi.prefs = &prefs;
-        assert(ripstream_init(&rmi) == SR_SUCCESS);
-        assert(write(pair[1], "12345678", i == 2 ? 3 : 8) == (i == 2 ? 3 : 8));
-        if (i != 2)
-            assert(write(pair[1], &length, 1) == 1);
-        if (i == 1)
-            assert(write(pair[1], "partial", 7) == 7);
-        assert(shutdown(pair[1], SHUT_WR) == 0);
-        assert(ripstream_rip(&rmi) == (i == 0 ? SR_ERROR_INVALID_METADATA : SR_ERROR_RECV_FAILED));
-        assert(rmi.ripstream_first_time_through);
-        ripstream_clear(&rmi);
-        assert(close(pair[0]) == 0);
-        assert(close(pair[1]) == 0);
-    }
-}
-
-static void test_raw_stream_without_metadata(void) {
-    static const enum ContentType types[] = {CONTENT_TYPE_MP3, CONTENT_TYPE_OGG};
-    size_t i;
-
-    for (i = 0; i < G_N_ELEMENTS(types); i++) {
-        RIP_MANAGER_INFO rmi = {0};
-        STREAM_PREFS prefs = {0};
-        char audio[DEFAULT_META_INTERVAL];
-        int pair[2], j;
-
-        memset(audio, 'x', sizeof(audio));
-        assert(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
-        rmi.stream_sock.s = pair[0];
-        rmi.meta_interval = NO_META_INTERVAL;
-        rmi.http_info.content_type = types[i];
-        rmi.find_silence = -1;
-        rmi.prefs = &prefs;
-        rmi.status_callback = record_track_event;
-        init_metadata_parser(&rmi, NULL);
-        assert(ripstream_init(&rmi) == SR_SUCCESS);
-        for (j = 0; j < 130; j++) {
-            assert(write(pair[1], audio, sizeof(audio)) == sizeof(audio));
-            assert(ripstream_rip(&rmi) == SR_SUCCESS);
-        }
-        assert(!rmi.ripstream_first_time_through);
-        assert(!rmi.current_track.have_track_info);
-        if (types[i] == CONTENT_TYPE_MP3)
-            assert(rmi.bytes_ripped > 0);
-        else
-            assert(rmi.cbuf2.item_count == 127 * sizeof(audio));
-        ripstream_clear(&rmi);
-        parser_free(&rmi);
-        assert(close(pair[0]) == 0);
-        assert(close(pair[1]) == 0);
-    }
-}
-
-static void test_raw_stream_split(void) {
-    const char *fixture = g_file_test("fixtures/silence.mp3", G_FILE_TEST_EXISTS)
-                              ? "fixtures/silence.mp3"
-                              : "tests/fixtures/silence.mp3";
-    gchar *audio = NULL;
-    gsize audio_size;
-    int scenario;
-
-    assert(g_file_get_contents(fixture, &audio, &audio_size, NULL));
-    assert(audio_size > 1024);
-    for (scenario = 0; scenario < 3; scenario++) {
-        RIP_MANAGER_INFO rmi = {0};
-        STREAM_PREFS prefs = {0};
-        char chunk[1024], metadata[32] = {0};
-        unsigned char metadata_blocks = sizeof(metadata) / 16;
-        gchar *dir = g_dir_make_tmp("streamripper-split-XXXXXX", NULL);
-        gchar *incomplete_dir, *incomplete_file;
-        int pair[2], i;
-        error_code ret = SR_SUCCESS;
-
-        assert(dir && socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
-        rmi.stream_sock.s = pair[0];
-        rmi.meta_interval = sizeof(chunk);
-        rmi.http_info.content_type = CONTENT_TYPE_MP3;
-        rmi.http_bitrate = 128;
-        rmi.find_silence = -1;
-        rmi.prefs = &prefs;
-        rmi.status_callback = record_track_event;
-        prefs.overwrite = OVERWRITE_ALWAYS;
-        prefs.sp_opt.xs = scenario == 2 ? XS_NONE : XS_V2;
-        prefs.sp_opt.xs_search_window_1 = 200;
-        prefs.sp_opt.xs_search_window_2 = 200;
-        prefs.sp_opt.xs_silence_length = 100;
-        OPT_FLAG_SET(prefs.flags, OPT_INDIVIDUAL_TRACKS, 1);
-        assert(filelib_init(&rmi, true, false, 0, false, false, CONTENT_TYPE_MP3, dir, "", "",
-                            false, "Station") == SR_SUCCESS);
-        init_metadata_parser(&rmi, NULL);
-        assert(ripstream_init(&rmi) == SR_SUCCESS);
-        completed_path[0] = '\0';
-        for (i = 0; i < 150 && rmi.track_count == 0; i++) {
-            size_t j;
-            for (j = 0; j < sizeof(chunk); j++)
-                chunk[j] = scenario ? audio[((size_t)i * sizeof(chunk) + j) % audio_size] : 0;
-            memset(metadata, 0, sizeof(metadata));
-            g_strlcpy(metadata,
-                      i < 40 ? "StreamTitle='Artist - One';" : "StreamTitle='Artist - Two';",
-                      sizeof(metadata));
-            assert(write(pair[1], chunk, sizeof(chunk)) == sizeof(chunk));
-            assert(write(pair[1], &metadata_blocks, 1) == 1);
-            assert(write(pair[1], metadata, sizeof(metadata)) == sizeof(metadata));
-            ret = ripstream_rip(&rmi);
-            if (ret != SR_SUCCESS)
-                break;
-        }
-        if (scenario) {
-            GStatBuf file_info;
-            assert(ret == SR_SUCCESS && rmi.track_count == 1);
-            assert(g_str_has_suffix(completed_path, "/Artist - One.mp3"));
-            assert(g_stat(completed_path, &file_info) == 0 && file_info.st_size > 4096);
-        } else {
-            assert(ret == SR_ERROR_CANT_DECODE_MP3 && rmi.track_count == 0);
-            assert(!completed_path[0]);
-        }
-        incomplete_file = g_strdup(rmi.filelib_info.m_incomplete_filename);
-        ripstream_clear(&rmi);
-        parser_free(&rmi);
-        filelib_shutdown(&rmi);
-        if (completed_path[0])
-            assert(g_remove(completed_path) == 0);
-        assert(g_remove(incomplete_file) == 0);
-        incomplete_dir = g_build_filename(dir, "incomplete", NULL);
-        assert(g_rmdir(incomplete_dir) == 0 && g_rmdir(dir) == 0);
-        assert(close(pair[0]) == 0 && close(pair[1]) == 0);
-        g_free(incomplete_file);
-        g_free(incomplete_dir);
-        g_free(dir);
-    }
-    g_free(audio);
-}
-
-static void test_raw_stream_write_failures(void) {
-    static const enum ContentType types[] = {CONTENT_TYPE_MP3, CONTENT_TYPE_OGG, CONTENT_TYPE_MP3};
-    size_t i;
-
-    for (i = 0; i < G_N_ELEMENTS(types); i++) {
-        RIP_MANAGER_INFO rmi = {0};
-        STREAM_PREFS prefs = {0};
-        char audio[DEFAULT_META_INTERVAL] = {0};
-        int pair[2];
-
-        assert(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
-        rmi.stream_sock.s = pair[0];
-        rmi.meta_interval = NO_META_INTERVAL;
-        rmi.http_info.content_type = types[i];
-        rmi.find_silence = -1;
-        rmi.prefs = &prefs;
-        rmi.status_callback = record_track_event;
-        rmi.filelib_info.m_do_show = true;
-        rmi.filelib_info.m_cue_file = -1;
-        rmi.filelib_info.m_show_file = open(i == 2 ? "/dev/null" : "/dev/full", O_WRONLY);
-        assert(rmi.filelib_info.m_show_file >= 0);
-        init_metadata_parser(&rmi, NULL);
-        assert(ripstream_init(&rmi) == SR_SUCCESS);
-        assert(write(pair[1], audio, sizeof(audio)) == sizeof(audio));
-        assert(ripstream_rip(&rmi) == SR_ERROR_CANT_WRITE_TO_FILE);
-        assert(i == 2 || !rmi.filelib_info.m_do_show);
-        ripstream_clear(&rmi);
-        parser_free(&rmi);
-        assert(close(rmi.filelib_info.m_show_file) == 0);
-        assert(close(pair[0]) == 0);
-        assert(close(pair[1]) == 0);
-    }
-}
-
-static void test_raw_stream_track_open_failure(void) {
-    RIP_MANAGER_INFO rmi = {0};
-    STREAM_PREFS prefs = {0};
-    char audio[DEFAULT_META_INTERVAL] = {0};
-    gchar *dir = g_dir_make_tmp("streamripper-track-error-XXXXXX", NULL);
-    gchar *incomplete;
-    int pair[2];
-
-    assert(dir);
-    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
-    rmi.stream_sock.s = pair[0];
-    rmi.meta_interval = NO_META_INTERVAL;
-    rmi.http_info.content_type = CONTENT_TYPE_MP3;
-    rmi.find_silence = -1;
-    rmi.prefs = &prefs;
-    rmi.status_callback = record_track_event;
-    assert(filelib_init(&rmi, true, false, 0, false, false, CONTENT_TYPE_MP3, dir, "", "", false,
-                        "Station") == SR_SUCCESS);
-    incomplete = g_build_filename(dir, "incomplete", NULL);
-    assert(g_rmdir(incomplete) == 0);
-    init_metadata_parser(&rmi, NULL);
-    assert(ripstream_init(&rmi) == SR_SUCCESS);
-    assert(write(pair[1], audio, sizeof(audio)) == sizeof(audio));
-    assert(ripstream_rip(&rmi) == SR_ERROR_CANT_CREATE_FILE);
-    ripstream_clear(&rmi);
-    parser_free(&rmi);
-    filelib_shutdown(&rmi);
-    assert(close(pair[0]) == 0);
-    assert(close(pair[1]) == 0);
-    assert(g_rmdir(dir) == 0);
-    g_free(incomplete);
-    g_free(dir);
 }
 
 static void test_track_lifecycle(void) {
@@ -1436,7 +1140,7 @@ static void test_track_lifecycle(void) {
 }
 
 static void test_preferences(void) {
-    gchar *dir = g_dir_make_tmp("streamripper-prefs-XXXXXX", NULL);
+    gchar *dir = g_dir_make_tmp("streamripper-préférences-XXXXXX", NULL);
     gchar *prefs_dir = g_build_filename(dir, "streamripper", NULL);
     gchar *path = g_build_filename(prefs_dir, "streamripper.ini", NULL);
     STREAM_PREFS prefs = {0}, loaded = {0};
@@ -1446,7 +1150,7 @@ static void test_preferences(void) {
     assert(g_mkdir(prefs_dir, 0700) == 0);
     assert(
         g_file_set_contents(path,
-                            "[sripper]\nversion=1.63.4\n"
+                            "[sripper]\nversion=2.0.0\n"
                             "[stream defaults]\nxs_padding_1=300\nxs_padding_2=300\n"
                             "output_dir=/tmp/default\nadd_id3=1\nadd_id3v1=1\nadd_id3v2=0\n"
                             "auto_reconnect=0\nseparate_dirs=0\nadd_numeric_prefix=1\n"
@@ -1476,12 +1180,12 @@ static void test_preferences(void) {
     assert(!strcmp(loaded.output_directory, "/tmp/changed"));
     prefs_save();
     assert(g_file_get_contents(path, &contents, NULL, NULL));
-    assert(strstr(contents, "version=1.64.5"));
+    assert(strstr(contents, "version=2.0.0"));
     assert(strstr(contents, "output_dir=/tmp/changed"));
     g_free(contents);
 
     assert(g_file_set_contents(path,
-                               "[sripper]\nversion=\n"
+                               "[sripper]\nversion=2.0.0\n"
                                "[stream defaults]\ndropcount=0\nover_write_complete=larger\n"
                                "xs_padding_1=300\nxs_padding_2=300\n"
                                "auto_reconnect=1\nseparate_dirs=1\nadd_numeric_prefix=0\n"
@@ -1500,7 +1204,7 @@ static void test_preferences(void) {
     assert(!GET_ADD_ID3V1(loaded.flags) && GET_ADD_ID3V2(loaded.flags));
 
     assert(g_file_set_contents(path,
-                               "[sripper]\nversion=1.63.4\n"
+                               "[sripper]\nversion=2.0.0\n"
                                "[stream defaults]\ndropcount=-3\nmaxMB_bytes=-1\n"
                                "xs_padding_1=120\nxs_padding_2=450\nxs=2\n",
                                -1, NULL));
@@ -1510,13 +1214,13 @@ static void test_preferences(void) {
     assert(loaded.dropcount == 1 && loaded.maxMB_rip_size == 0);
     assert(loaded.sp_opt.xs_padding_1 == 120 && loaded.sp_opt.xs_padding_2 == 450);
     assert(loaded.sp_opt.xs == XS_V2);
-    assert(g_file_set_contents(path, "[sripper]\nversion=1.64.5\n[stream defaults]\nxs=0\n", -1,
-                               NULL));
+    assert(
+        g_file_set_contents(path, "[sripper]\nversion=2.0.0\n[stream defaults]\nxs=0\n", -1, NULL));
     assert(prefs_load());
     prefs_get_stream_prefs(&loaded, "http://example.test/unknown");
     assert(loaded.sp_opt.xs == XS_NONE);
-    assert(g_file_set_contents(path, "[sripper]\nversion=1.64.5\n[stream defaults]\nxs=7\n", -1,
-                               NULL));
+    assert(
+        g_file_set_contents(path, "[sripper]\nversion=2.0.0\n[stream defaults]\nxs=7\n", -1, NULL));
     assert(prefs_load());
     prefs_get_stream_prefs(&loaded, "http://example.test/unknown");
     assert(loaded.sp_opt.xs == XS_DEFAULT);
@@ -1587,11 +1291,6 @@ int main(void) {
     test_literal_output_pattern();
     test_directory_patterns();
     test_counted_nsv_output();
-    test_raw_stream_metadata();
-    test_raw_stream_without_metadata();
-    test_raw_stream_split();
-    test_raw_stream_write_failures();
-    test_raw_stream_track_open_failure();
     test_track_lifecycle();
     test_manager_shutdown_after_failure();
     test_preferences();

@@ -31,6 +31,7 @@
 #include "debug.h"
 #include "fingerprint_worker.h"
 #include "rip_manager.h"
+#include "rip_manager_internal.h"
 #include <assert.h>
 #include <sys/types.h>
 #include "glib.h"

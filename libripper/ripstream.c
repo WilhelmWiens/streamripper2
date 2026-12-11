@@ -25,11 +25,12 @@
 #include "mchar.h"
 #include "parse.h"
 #include "rip_manager.h"
+#include "rip_manager_internal.h"
 #include "ripstream.h"
 #include "debug.h"
 #include "filelib.h"
-#include "socklib.h"
 #include "ffmpeg_stream.h"
+#include "stream_source.h"
 
 /*****************************************************************************
  * Private functions
@@ -244,7 +245,8 @@ static error_code ripstream_rip_mp3(RIP_MANAGER_INFO *rmi) {
     if (rmi->ripstream_first_time_through) {
         debug_printf("Querying stream for bitrate - first time.\n");
         if (rmi->http_info.content_type == CONTENT_TYPE_MP3) {
-            rmi->detected_bitrate = rmi->ffmpeg_stream ? rmi->http_bitrate : 0;
+            rmi->detected_bitrate =
+                stream_source_uses_ffmpeg(rmi->stream_source) ? rmi->http_bitrate : 0;
             debug_printf("Detected bitrate: %d\n", rmi->detected_bitrate);
         } else {
             rmi->detected_bitrate = 0;
@@ -270,7 +272,7 @@ static error_code ripstream_rip_mp3(RIP_MANAGER_INFO *rmi) {
 
     /* Apply parse rules to raw metadata */
     if (rmi->current_track.have_track_info) {
-        parse_metadata(rmi, &rmi->current_track);
+        metadata_parser_parse(rmi->metadata_parser, &rmi->current_track);
     } else {
         clear_track_info(&rmi->current_track);
     }
@@ -804,11 +806,7 @@ static error_code ripstream_recvall(RIP_MANAGER_INFO *rmi, char *buffer, int siz
     error_code ret;
     size_t received = 0;
 
-    if (rmi->ffmpeg_stream) {
-        ret = ffmpeg_stream_read_data(rmi->ffmpeg_stream, buffer, size, &received);
-    } else {
-        ret = socklib_recvall(rmi, &rmi->stream_sock, buffer, size, rmi->prefs->timeout, &received);
-    }
+    ret = stream_source_read_data(rmi->stream_source, buffer, size, &received);
     if (ret == SR_SUCCESS && received != (size_t)size) {
         debug_printf("rip_manager_recv: expected %d, got %zu\n", size, received);
         ret = SR_ERROR_RECV_FAILED;
@@ -828,9 +826,9 @@ static error_code get_stream_data(RIP_MANAGER_INFO *rmi, char *data_buf, char *t
     if (ret != SR_SUCCESS)
         return ret;
 
-    if (rmi->ffmpeg_stream) {
+    if (stream_source_uses_ffmpeg(rmi->stream_source)) {
         rmi->current_track.have_track_info =
-            ffmpeg_stream_get_metadata(rmi->ffmpeg_stream, track_buf, MAX_TRACK_LEN);
+            stream_source_get_metadata(rmi->stream_source, track_buf, MAX_TRACK_LEN);
         return SR_SUCCESS;
     }
 

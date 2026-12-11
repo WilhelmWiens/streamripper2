@@ -3,7 +3,7 @@
 Thanks to all the people who have contributed to Streamripper and
 Streamripper2!
 
-## Streamripper2 2.00
+## Streamripper2 2.0.0
 
 
 ## Streamripper 1.64

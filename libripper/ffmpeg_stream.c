@@ -26,7 +26,7 @@ struct FFmpegStream {
     AVIOInterruptCB interrupt_cb;
     int audio_stream;
     int abort_fd;
-    volatile int *running;
+    gint *running;
     AVPacket *packet;
     int packet_offset;
     char last_metadata[MAX_METADATA_LEN + 1];
@@ -45,7 +45,7 @@ static int ffmpeg_should_interrupt(void *opaque) {
     FFmpegStream *stream = (FFmpegStream *)opaque;
     struct pollfd fd;
 
-    if (stream->running && !*stream->running) {
+    if (stream->running && !g_atomic_int_get(stream->running)) {
         return 1;
     }
 

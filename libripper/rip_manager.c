@@ -40,14 +40,13 @@
 
 #include "errors.h"
 #include "filelib.h"
-#include "socklib.h"
 #include "mchar.h"
 #include "rip_manager.h"
+#include "rip_manager_internal.h"
 #include "ripstream.h"
 #include "debug.h"
 #include "parse.h"
-#include "http.h"
-#include "ffmpeg_stream.h"
+#include "stream_source.h"
 
 /******************************************************************************
  * Private functions
@@ -88,6 +87,7 @@ static const char *const overwrite_opt_strings[] = {
 error_code rip_manager_start(RIP_MANAGER_INFO **rmip, STREAM_PREFS *prefs,
                              RIP_MANAGER_CALLBACK status_callback) {
     RIP_MANAGER_INFO *rmi;
+    error_code ret;
     int rc;
 
     if (!prefs || !rmip) {
@@ -98,8 +98,6 @@ error_code rip_manager_start(RIP_MANAGER_INFO **rmip, STREAM_PREFS *prefs,
     if (!rmi)
         return SR_ERROR_CANT_ALLOC_MEMORY;
     memset(rmi, 0, sizeof(RIP_MANAGER_INFO));
-    rmi->stream_sock.s = -1;
-    rmi->stream_sock.closed = true;
     rmi->filelib_info.m_file = -1;
     rmi->filelib_info.m_show_file = -1;
     rmi->filelib_info.m_cue_file = -1;
@@ -122,13 +120,27 @@ error_code rip_manager_start(RIP_MANAGER_INFO **rmip, STREAM_PREFS *prefs,
     rmi->bytes_ripped = 0;
     rmi->megabytes_ripped = 0;
     rmi->write_data = 1;
+    g_mutex_init(&rmi->started_lock);
+    g_cond_init(&rmi->started_cond);
+    g_mutex_init(&rmi->status_lock);
 
-    /* Initialize the parsing rules */
-    init_metadata_parser(rmi, prefs->rules_file);
+    /* Initialize the metadata parser before starting the worker thread. */
+    ret = metadata_parser_init(&rmi->metadata_parser, prefs->rules_file);
+    if (ret != SR_SUCCESS) {
+        metadata_parser_free(&rmi->metadata_parser);
+        close(rmi->abort_pipe[0]);
+        close(rmi->abort_pipe[1]);
+        g_mutex_clear(&rmi->started_lock);
+        g_cond_clear(&rmi->started_cond);
+        g_mutex_clear(&rmi->status_lock);
+        free(rmi);
+        *rmip = NULL;
+        return ret;
+    }
 
     /* Start the ripping thread */
     debug_printf("Pre ripthread: %s\n", rmi->prefs->url);
-    rmi->started = 1;
+    g_atomic_int_set(&rmi->started, 1);
     rmi->hthread_ripper = g_thread_new("ripper", ripthread, rmi);
     return SR_SUCCESS;
 }
@@ -140,7 +152,7 @@ void rip_manager_stop(RIP_MANAGER_INFO *rmi) {
         return;
     }
 
-    if (rmi->started) {
+    if (g_atomic_int_get(&rmi->started)) {
         /* Write to pipe so ripping thread will exit select() */
         debug_printf("Writing to abort_pipe.\n");
         ssize_t written;
@@ -154,11 +166,11 @@ void rip_manager_stop(RIP_MANAGER_INFO *rmi) {
         // Make sure the ripping started before we try to stop
         debug_printf("Waiting for m_started_sem...\n");
         started_wait(rmi);
-        rmi->started = 0;
+        g_atomic_int_set(&rmi->started, 0);
 
         /* Causes the code running in the thread to bail */
-        if (!rmi->ffmpeg_stream) {
-            debug_printf("Closing stream_sock...\n");
+        if (!stream_source_uses_ffmpeg(rmi->stream_source)) {
+            debug_printf("Closing stream source...\n");
             close_stream_input(rmi);
         }
     }
@@ -175,9 +187,29 @@ void rip_manager_stop(RIP_MANAGER_INFO *rmi) {
     debug_printf("Closing abort_pipe.\n");
     close(rmi->abort_pipe[0]);
     close(rmi->abort_pipe[1]);
-    parser_free(rmi);
+    metadata_parser_free(&rmi->metadata_parser);
     g_mutex_clear(&rmi->started_lock);
     g_cond_clear(&rmi->started_cond);
+    g_mutex_clear(&rmi->status_lock);
+}
+
+error_code rip_manager_get_status(RIP_MANAGER_INFO *rmi, RIP_MANAGER_STATUS *status) {
+    if (!rmi || !status) {
+        return SR_ERROR_INVALID_PARAM;
+    }
+
+    g_mutex_lock(&rmi->status_lock);
+    *status = rmi->status_snapshot;
+    g_mutex_unlock(&rmi->status_lock);
+    return SR_SUCCESS;
+}
+
+void rip_manager_free(RIP_MANAGER_INFO *rmi) {
+    if (!rmi) {
+        return;
+    }
+    rip_manager_stop(rmi);
+    free(rmi);
 }
 
 /******************************************************************************
@@ -194,6 +226,19 @@ static void post_error(RIP_MANAGER_INFO *rmi, error_code err) {
 static void post_status(RIP_MANAGER_INFO *rmi, enum RipStatus status) {
     if (status != RM_STATUS_NONE)
         rmi->status = status;
+    g_mutex_lock(&rmi->status_lock);
+    g_strlcpy(rmi->status_snapshot.streamname, rmi->streamname,
+              sizeof(rmi->status_snapshot.streamname));
+    g_strlcpy(rmi->status_snapshot.server_name, rmi->server_name,
+              sizeof(rmi->status_snapshot.server_name));
+    g_strlcpy(rmi->status_snapshot.filename, rmi->filename, sizeof(rmi->status_snapshot.filename));
+    rmi->status_snapshot.status = rmi->status;
+    rmi->status_snapshot.filesize = rmi->filesize;
+    rmi->status_snapshot.track_count = rmi->track_count;
+    rmi->status_snapshot.dropcount = rmi->prefs->dropcount;
+    rmi->status_snapshot.http_bitrate = rmi->http_bitrate;
+    rmi->status_snapshot.meta_interval = rmi->meta_interval;
+    g_mutex_unlock(&rmi->status_lock);
     rmi->status_callback(rmi, RM_UPDATE, 0);
 }
 
@@ -315,7 +360,7 @@ static gpointer ripthread(gpointer thread_arg) {
         filelib_poll(rmi);
         debug_printf("Did ripstream_rip\n");
 
-        if (!rmi->started) {
+        if (!g_atomic_int_get(&rmi->started)) {
             break;
         } else if (rmi->megabytes_ripped >= rmi->prefs->maxMB_rip_size &&
                    GET_CHECK_MAX_BYTES(rmi->prefs->flags)) {
@@ -331,7 +376,7 @@ static gpointer ripthread(gpointer thread_arg) {
                    GET_AUTO_RECONNECT(rmi->prefs->flags)) {
             /* Try to reconnect */
             post_status(rmi, RM_STATUS_RECONNECTING);
-            while (rmi->started) {
+            while (g_atomic_int_get(&rmi->started)) {
                 close_stream_input(rmi);
                 destroy_subsystems(rmi);
                 ret = start_ripping(rmi);
@@ -339,7 +384,7 @@ static gpointer ripthread(gpointer thread_arg) {
                     break;
                 g_usleep(G_USEC_PER_SEC);
             }
-            if (!rmi->started) {
+            if (!g_atomic_int_get(&rmi->started)) {
                 break;
             }
             /* Fall through */
@@ -365,7 +410,7 @@ static gpointer ripthread(gpointer thread_arg) {
 DONE:
     filelib_shutdown(rmi);
     rmi->status_callback(rmi, RM_DONE, 0);
-    rmi->started = 0;
+    g_atomic_int_set(&rmi->started, 0);
     debug_printf("ripthread() exiting!\n");
     return NULL;
 }
@@ -378,48 +423,20 @@ void destroy_subsystems(RIP_MANAGER_INFO *rmi) {
 
 static error_code start_ripping(RIP_MANAGER_INFO *rmi) {
     STREAM_PREFS *prefs = rmi->prefs;
-    FFmpegStreamConfig stream_config;
-    FFmpegStreamInfo stream_info = {0};
+    StreamSourceConfig stream_config;
     error_code ret;
 
     debug_printf("start_ripping: checkpoint 1\n");
 
     memset(&stream_config, 0, sizeof(stream_config));
-    stream_config.url = rmi->stream_source_url[0] ? rmi->stream_source_url : prefs->url;
+    stream_config.url = prefs->url;
     stream_config.user_agent = prefs->useragent;
-    stream_config.timeout_ms = prefs->timeout * 1000;
+    stream_config.timeout_seconds = prefs->timeout;
     stream_config.abort_fd = rmi->abort_pipe[0];
     stream_config.running = &rmi->started;
 
-    ret = ffmpeg_stream_open(&rmi->ffmpeg_stream, &stream_config, &stream_info);
-    debug_printf("FFmpeg source=%s open=%d icy=%d resolved=%s\n", stream_config.url, ret,
-                 stream_info.have_icy_metadata, stream_info.source_url);
-    if (ret == SR_SUCCESS && !stream_info.have_icy_metadata) {
-        snprintf(rmi->stream_source_url, sizeof(rmi->stream_source_url), "%s",
-                 stream_info.source_url[0] ? stream_info.source_url : stream_config.url);
-        memset(&rmi->http_info, 0, sizeof(rmi->http_info));
-        rmi->http_info.content_type = stream_info.content_type;
-        rmi->http_info.meta_interval =
-            stream_info.have_icy_metadata ? DEFAULT_META_INTERVAL : NO_META_INTERVAL;
-        rmi->http_info.have_icy_name = stream_info.station_name[0] != '\0';
-        g_strlcpy(rmi->http_info.icy_name, stream_info.station_name,
-                  sizeof(rmi->http_info.icy_name));
-        g_strlcpy(rmi->http_info.icy_genre, stream_info.station_genre,
-                  sizeof(rmi->http_info.icy_genre));
-        g_strlcpy(rmi->http_info.icy_url, stream_info.station_url, sizeof(rmi->http_info.icy_url));
-        g_strlcpy(rmi->http_info.server, stream_info.server, sizeof(rmi->http_info.server));
-        rmi->http_info.icy_bitrate = stream_info.bitrate;
-        rmi->http_info.icy_code = 200;
-    } else {
-        if (stream_info.source_url[0]) {
-            snprintf(rmi->stream_source_url, sizeof(rmi->stream_source_url), "%s",
-                     stream_info.source_url);
-        }
-        ffmpeg_stream_close(&rmi->ffmpeg_stream);
-        ret = http_sc_connect(rmi, &rmi->stream_sock,
-                              rmi->stream_source_url[0] ? rmi->stream_source_url : prefs->url,
-                              &rmi->http_info, prefs->useragent);
-    }
+    ret = stream_source_open(&rmi->stream_source, &stream_config, &rmi->http_info,
+                             rmi->stream_source_url, sizeof(rmi->stream_source_url));
     if (ret != SR_SUCCESS) {
         debug_printf("stream input failed\n");
         goto RETURN_ERR;
@@ -473,11 +490,7 @@ RETURN_ERR:
 }
 
 static void close_stream_input(RIP_MANAGER_INFO *rmi) {
-    if (rmi->ffmpeg_stream) {
-        ffmpeg_stream_close(&rmi->ffmpeg_stream);
-    } else if (!rmi->stream_sock.closed) {
-        socklib_close(&rmi->stream_sock);
-    }
+    stream_source_close(&rmi->stream_source);
 }
 
 enum OverwriteOpt string_to_overwrite_opt(char *str) {

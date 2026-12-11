@@ -21,7 +21,37 @@
 #include <ctype.h>
 #include "mchar.h"
 #include "debug.h"
+#include "parse.h"
 #include "srtypes.h"
+
+enum ParseRuleCmd { PARSERULE_CMD_NONE = 0, PARSERULE_CMD_MATCH, PARSERULE_CMD_SUBST };
+
+enum ParseRuleFlag {
+    PARSERULE_SKIP = 1u << 0,
+    PARSERULE_GLOBAL = 1u << 1,
+    PARSERULE_ICASE = 1u << 2,
+    PARSERULE_SAVE = 1u << 3,
+    PARSERULE_EXCLUDE = 1u << 4
+};
+
+typedef struct ParseRule {
+    enum ParseRuleCmd cmd;
+    int flags;
+    int artist_idx;
+    int title_idx;
+    int album_idx;
+    int trackno_idx;
+    int year_idx;
+    GRegex *reg;
+    gchar *match;
+    gchar *subst;
+} ParseRule;
+
+typedef struct MetadataParser MetadataParser;
+struct MetadataParser {
+    ParseRule *rules;
+    size_t rule_count;
+};
 
 /*****************************************************************************
  * Private global variables
@@ -29,7 +59,7 @@
 #define MAX_RULE_SIZE 2048
 #define MAX_SUBMATCHES 24
 
-static Parse_Rule m_default_rule_list[] = {
+static ParseRule m_default_rule_list[] = {
     {PARSERULE_CMD_MATCH, PARSERULE_SKIP, 0, 0, 0, 0, 0, 0, "^A suivre:", ""},
     {PARSERULE_CMD_SUBST, PARSERULE_ICASE, 0, 0, 0, 0, 0, 0, "[[:space:]]*-?[[:space:]]*mp3pro$",
      ""},
@@ -43,7 +73,7 @@ static Parse_Rule m_default_rule_list[] = {
  * Public functions
  *****************************************************************************/
 /* Returns 1 if successful, 0 if failure */
-static int compile_rule(Parse_Rule *pr, gchar *rule_string) {
+static int compile_rule(ParseRule *pr, gchar *rule_string) {
     GError *error = NULL;
 
     pr->reg = g_regex_new(rule_string, 0, 0, &error);
@@ -55,19 +85,33 @@ static int compile_rule(Parse_Rule *pr, gchar *rule_string) {
     return 1;
 }
 
-static void use_default_rules(RIP_MANAGER_INFO *rmi) {
-    Parse_Rule *rulep;
+static error_code use_default_rules(MetadataParser *parser) {
+    size_t i;
 
     /* set global rule list to default */
-    rmi->parse_rules = (Parse_Rule *)malloc(sizeof(m_default_rule_list));
-    memcpy(rmi->parse_rules, m_default_rule_list, sizeof(m_default_rule_list));
+    parser->rules = (ParseRule *)malloc(sizeof(m_default_rule_list));
+    if (!parser->rules) {
+        return SR_ERROR_CANT_ALLOC_MEMORY;
+    }
+    parser->rule_count = G_N_ELEMENTS(m_default_rule_list);
+    memcpy(parser->rules, m_default_rule_list, sizeof(m_default_rule_list));
+
+    for (i = 0; i < parser->rule_count; i++) {
+        parser->rules[i].reg = NULL;
+        parser->rules[i].match = NULL;
+        parser->rules[i].subst = NULL;
+    }
 
     /* compile regular expressions */
-    for (rulep = rmi->parse_rules; rulep->cmd; rulep++) {
-        rulep->match = g_strdup(rulep->match);
-        rulep->subst = g_strdup(rulep->subst);
-        compile_rule(rulep, rulep->match);
+    for (i = 0; i + 1 < parser->rule_count; i++) {
+        ParseRule *rule = &parser->rules[i];
+        rule->match = g_strdup(m_default_rule_list[i].match);
+        rule->subst = g_strdup(m_default_rule_list[i].subst);
+        if (!compile_rule(rule, rule->match)) {
+            return SR_ERROR_CANT_ALLOC_MEMORY;
+        }
     }
+    return SR_SUCCESS;
 }
 
 static void copy_rule_result(gchar *dest, GMatchInfo *match_info, int idx) {
@@ -83,7 +127,7 @@ static void copy_rule_result(gchar *dest, GMatchInfo *match_info, int idx) {
 }
 
 /* Return 1 if successful, or 0 for failure */
-static int parse_flags(Parse_Rule *pr, char *flags) {
+static int parse_flags(ParseRule *pr, char *flags) {
     char flag1;
 
     while ((flag1 = *flags++)) {
@@ -177,24 +221,32 @@ static char *parse_escaped_string(char *outbuf, char *inbuf) {
     return 0;
 }
 
-/* This mega-function reads in the rules file, and loads
-    all the rules into the rmi->parse_rules data structure */
-void init_metadata_parser(RIP_MANAGER_INFO *rmi, char *rules_file) {
+/* Read the rules file into parser-owned state. */
+error_code metadata_parser_init(MetadataParser **result, const char *rules_file) {
+    MetadataParser *parser;
     FILE *fp;
     int ri; /* Rule index */
     int rn; /* Number of rules allocated */
 
+    if (!result) {
+        return SR_ERROR_INVALID_PARAM;
+    }
+    *result = NULL;
+    parser = calloc(1, sizeof(*parser));
+    if (!parser) {
+        return SR_ERROR_CANT_ALLOC_MEMORY;
+    }
+    *result = parser;
+
     if (!rules_file || !*rules_file) {
-        use_default_rules(rmi);
-        return;
+        return use_default_rules(parser);
     }
     fp = fopen(rules_file, "r");
     if (!fp) {
-        use_default_rules(rmi);
-        return;
+        return use_default_rules(parser);
     }
 
-    rmi->parse_rules = 0;
+    parser->rules = 0;
     ri = rn = 0;
     while (1) {
         char rule_buf[MAX_RULE_SIZE];
@@ -211,10 +263,17 @@ void init_metadata_parser(RIP_MANAGER_INFO *rmi, char *rules_file) {
         /* If there are no more rules in the file, */
         /* this rule will become the sentinel null rule */
         if (ri + 1 != rn) {
-            rmi->parse_rules = realloc(rmi->parse_rules, (ri + 1) * sizeof(Parse_Rule));
+            ParseRule *new_rules = realloc(parser->rules, (ri + 1) * sizeof(ParseRule));
+            if (!new_rules) {
+                fclose(fp);
+                metadata_parser_free(result);
+                return SR_ERROR_CANT_ALLOC_MEMORY;
+            }
+            parser->rules = new_rules;
             rn = ri + 1;
+            parser->rule_count = rn;
         }
-        memset(&rmi->parse_rules[ri], 0, sizeof(Parse_Rule));
+        memset(&parser->rules[ri], 0, sizeof(ParseRule));
 
         /* Get next line from file */
         rp = fgets(rule_buf, 2048, fp);
@@ -233,11 +292,11 @@ void init_metadata_parser(RIP_MANAGER_INFO *rmi, char *rules_file) {
         switch (*rbp++) {
         case 'm':
             got_command = 1;
-            rmi->parse_rules[ri].cmd = PARSERULE_CMD_MATCH;
+            parser->rules[ri].cmd = PARSERULE_CMD_MATCH;
             break;
         case 's':
             got_command = 1;
-            rmi->parse_rules[ri].cmd = PARSERULE_CMD_SUBST;
+            parser->rules[ri].cmd = PARSERULE_CMD_SUBST;
             break;
         case '#':
             got_command = 0;
@@ -265,7 +324,7 @@ void init_metadata_parser(RIP_MANAGER_INFO *rmi, char *rules_file) {
         }
 
         /* Parse subst string */
-        if (rmi->parse_rules[ri].cmd == PARSERULE_CMD_SUBST) {
+        if (parser->rules[ri].cmd == PARSERULE_CMD_SUBST) {
             rbp = parse_escaped_string(subst_buf, rbp);
             debug_printf("subst_buf=%s\n", subst_buf);
             if (!rbp) {
@@ -275,7 +334,7 @@ void init_metadata_parser(RIP_MANAGER_INFO *rmi, char *rules_file) {
         }
 
         /* Parse flags */
-        rc = parse_flags(&rmi->parse_rules[ri], rbp);
+        rc = parse_flags(&parser->rules[ri], rbp);
         if (!rc) {
             printf("Warning: malformed command in rules file:\n%s\n", rule_buf);
             continue;
@@ -284,7 +343,7 @@ void init_metadata_parser(RIP_MANAGER_INFO *rmi, char *rules_file) {
         /* Compile the rule */
         debug_printf("Compiling the rule\n");
         utf8_copy(w_match_buf, match_buf, MAX_RULE_SIZE);
-        if (!compile_rule(&rmi->parse_rules[ri], w_match_buf)) {
+        if (!compile_rule(&parser->rules[ri], w_match_buf)) {
             printf("Warning: malformed regular expression:\n%s\n", match_buf);
             continue;
         }
@@ -292,13 +351,13 @@ void init_metadata_parser(RIP_MANAGER_INFO *rmi, char *rules_file) {
         /* Copy rule strings */
         debug_printf("Copying rule string (1)\n");
         debug_printf("String is %s\n", w_match_buf);
-        rmi->parse_rules[ri].match = g_strdup(w_match_buf);
+        parser->rules[ri].match = g_strdup(w_match_buf);
         debug_printf("Copying rule string (2)\n");
-        if (rmi->parse_rules[ri].cmd == PARSERULE_CMD_SUBST) {
+        if (parser->rules[ri].cmd == PARSERULE_CMD_SUBST) {
             debug_printf("Copying rule string (3)\n");
             utf8_copy(w_subst_buf, subst_buf, MAX_RULE_SIZE);
             debug_printf("Copying rule string (4)\n");
-            rmi->parse_rules[ri].subst = g_strdup(w_subst_buf);
+            parser->rules[ri].subst = g_strdup(w_subst_buf);
             debug_printf("Copying rule string (5)\n");
         }
 
@@ -306,13 +365,14 @@ void init_metadata_parser(RIP_MANAGER_INFO *rmi, char *rules_file) {
         ri++;
     }
     fclose(fp);
+    return SR_SUCCESS;
 }
 
-void parse_metadata(RIP_MANAGER_INFO *rmi, TRACK_INFO *ti) {
+void metadata_parser_parse(MetadataParser *parser, TRACK_INFO *ti) {
     int i;
     int rc;
     gchar query_string[MAX_TRACK_LEN];
-    Parse_Rule *rulep;
+    ParseRule *rulep;
 
     /* Has any m/.../s rule matched? */
     bool save_track_matched = false;
@@ -330,7 +390,7 @@ void parse_metadata(RIP_MANAGER_INFO *rmi, TRACK_INFO *ti) {
        regular expressions. */
     debug_printf("Converting query string to wide\n");
     utf8_copy(query_string, ti->raw_metadata, MAX_TRACK_LEN);
-    for (rulep = rmi->parse_rules; rulep->cmd; rulep++) {
+    for (rulep = parser->rules; rulep->cmd; rulep++) {
         if (rulep->cmd == PARSERULE_CMD_MATCH) {
             debug_printf("Testing match rule: %s vs. %s\n", query_string, rulep->match);
             if (rulep->flags & PARSERULE_SKIP) {
@@ -429,17 +489,29 @@ void parse_metadata(RIP_MANAGER_INFO *rmi, TRACK_INFO *ti) {
     ti->have_track_info = 1;
 }
 
-void parser_free(RIP_MANAGER_INFO *rmi) {
-    Parse_Rule *rulep;
+void metadata_parser_free(MetadataParser **parser_ptr) {
+    size_t i;
+    MetadataParser *parser;
 
-    if (!rmi->parse_rules)
+    if (!parser_ptr) {
         return;
-    for (rulep = rmi->parse_rules; rulep->cmd; rulep++) {
-        if (rulep->reg)
-            g_regex_unref(rulep->reg);
-        g_free(rulep->match);
-        g_free(rulep->subst);
     }
-    free(rmi->parse_rules);
-    rmi->parse_rules = 0;
+    parser = *parser_ptr;
+    if (!parser)
+        return;
+    if (!parser->rules) {
+        free(parser);
+        *parser_ptr = NULL;
+        return;
+    }
+    for (i = 0; i < parser->rule_count; i++) {
+        ParseRule *rule = &parser->rules[i];
+        if (rule->reg)
+            g_regex_unref(rule->reg);
+        g_free(rule->match);
+        g_free(rule->subst);
+    }
+    free(parser->rules);
+    free(parser);
+    *parser_ptr = NULL;
 }

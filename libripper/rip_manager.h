@@ -20,9 +20,7 @@
 #include "prefs.h"
 #include "srtypes.h"
 #include "errors.h"
-
-#define SRVERSION "1.64.6.2"
-#define SRPLATFORM "unix"
+#include "version.h"
 
 // Rip manager flags options
 /* Rip manager flag bits, combined in STREAM_PREFS.flags */
@@ -57,11 +55,26 @@ enum OptFlag {
 #define GET_ADD_ID3V1(flags) (OPT_FLAG_ISSET(flags, OPT_ADD_ID3V1))
 #define GET_ADD_ID3V2(flags) (OPT_FLAG_ISSET(flags, OPT_ADD_ID3V2))
 
+typedef struct RIP_MANAGER_STATUS {
+    char streamname[MAX_STREAMNAME_LEN];
+    char server_name[MAX_SERVER_LEN];
+    char filename[SR_MAX_PATH];
+    enum RipStatus status;
+    uint64_t filesize;
+    unsigned int track_count;
+    uint32_t dropcount;
+    int http_bitrate;
+    int meta_interval;
+} RIP_MANAGER_STATUS;
+
 /* Public functions */
-/* After a successful start, stop and free the returned rmi, even after RM_DONE. */
+/* After a successful start, stop and free the returned manager, even after RM_DONE. */
 error_code rip_manager_start(RIP_MANAGER_INFO **rmi, STREAM_PREFS *prefs,
                              RIP_MANAGER_CALLBACK status_callback);
 void rip_manager_stop(RIP_MANAGER_INFO *rmi);
+void rip_manager_free(RIP_MANAGER_INFO *rmi);
+/* Copies a consistent status snapshot; valid until rip_manager_stop completes. */
+error_code rip_manager_get_status(RIP_MANAGER_INFO *rmi, RIP_MANAGER_STATUS *status);
 error_code rip_manager_start_track(RIP_MANAGER_INFO *rmi, TRACK_INFO *ti);
 error_code rip_manager_end_track(RIP_MANAGER_INFO *rmi, TRACK_INFO *ti);
 error_code rip_manager_put_data(RIP_MANAGER_INFO *rmi, char *buf, int size);

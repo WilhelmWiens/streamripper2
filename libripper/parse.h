@@ -2,9 +2,10 @@
 #define __PARSE_H__
 
 #include "srtypes.h"
+#include "errors.h"
 
-void init_metadata_parser(RIP_MANAGER_INFO *rmi, char *rules_file);
-void parse_metadata(RIP_MANAGER_INFO *rmi, TRACK_INFO *ti);
-void parser_free(RIP_MANAGER_INFO *rmi);
+error_code metadata_parser_init(MetadataParser **parser, const char *rules_file);
+void metadata_parser_parse(MetadataParser *parser, TRACK_INFO *ti);
+void metadata_parser_free(MetadataParser **parser);
 
 #endif //__PARSE_H__

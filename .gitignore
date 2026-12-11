@@ -5,5 +5,6 @@ tests/fixtures/
 tests/ffmpeg_stream_test
 tests/encoding_test
 tests/core_test
+tests/ripstream_test
 tests/fingerprint_test
 **/__pycache__/

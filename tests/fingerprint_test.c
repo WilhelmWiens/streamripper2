@@ -2,6 +2,7 @@
 #include "fingerprint_worker.h"
 #include "filelib.h"
 #include "rip_manager.h"
+#include "rip_manager_internal.h"
 
 #include <assert.h>
 #include <fcntl.h>

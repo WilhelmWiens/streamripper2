@@ -53,9 +53,9 @@ static void print_to_console(char *fmt, ...);
  * Private variables
  *****************************************************************************/
 static char m_buffer_chars[] = {'\\', '|', '/', '-', '*'}; /* for formating */
-static bool m_started = false;
-static bool m_alldone = false;
-static bool m_got_sig = false;
+static gint m_started = 0;
+static gint m_alldone = 0;
+static volatile sig_atomic_t m_got_sig = 0;
 static bool m_dont_print = false;
 static bool m_print_stderr = false;
 static time_t m_stop_time = 0;
@@ -71,6 +71,7 @@ static time_t m_stop_time = 0;
 
 int main(int argc, char *argv[]) {
     int ret;
+    int exit_code = 0;
     time_t temp_time;
     STREAM_PREFS prefs;
     RIP_MANAGER_INFO *rmi = 0;
@@ -95,7 +96,7 @@ int main(int argc, char *argv[]) {
      * (i.e. rip_manager_stop) from a signal handler.. or at least not
      * in FreeBSD 3.4, i don't know about linux or NT.
      */
-    while (!m_got_sig && !m_alldone) {
+    while (!m_got_sig && !g_atomic_int_get(&m_alldone)) {
         sleep(1);
         time(&temp_time);
         if (m_stop_time && (temp_time >= m_stop_time)) {
@@ -104,24 +105,25 @@ int main(int argc, char *argv[]) {
         }
     }
 
+    if (m_got_sig) {
+        print_to_console("\n");
+        if (!g_atomic_int_get(&m_started)) {
+            exit_code = 2;
+        }
+    }
+
     print_to_console("shutting down\n");
 
-    rip_manager_stop(rmi);
-    free(rmi);
+    rip_manager_free(rmi);
 
-    return 0;
+    return exit_code;
 }
 
 void catch_sig(int code) {
     (void)code;
-    print_to_console("\n");
-    if (!m_started)
-        exit(2);
-    m_got_sig = true;
+    m_got_sig = 1;
 }
 
-/* In 1.63 I have changed two things: sending output to stdout
-   instead of stderr, and adding fflush as per the sticky in the forum. */
 static void print_to_console(char *fmt, ...) {
     va_list argptr;
 
@@ -141,13 +143,10 @@ static void print_to_console(char *fmt, ...) {
 }
 
 /*
- * This is to handle RM_UPDATE messages from rip_callback(), and more
- * importantly the RIP_MANAGER_INFO struct. Most of the code here
- * is for handling the pretty formating stuff otherwise it could be
- * much smaller.
+ * This handles RM_UPDATE messages using a manager status snapshot.
  */
 void print_status(RIP_MANAGER_INFO *rmi) {
-    STREAM_PREFS *prefs = rmi->prefs;
+    RIP_MANAGER_STATUS snapshot;
     char status_str[128];
     char filesize_str[64];
     static int buffering_tick = 0;
@@ -155,10 +154,14 @@ void print_status(RIP_MANAGER_INFO *rmi) {
 
     if (m_dont_print)
         return;
+    if (rip_manager_get_status(rmi, &snapshot) != SR_SUCCESS) {
+        fprintf(stderr, "Unable to read stream status\n");
+        return;
+    }
 
-    if (printed_fullinfo && rmi->filename[0]) {
+    if (printed_fullinfo && snapshot.filename[0]) {
 
-        switch (rmi->status) {
+        switch (snapshot.status) {
         case RM_STATUS_BUFFERING:
             buffering_tick++;
             if (buffering_tick == 5)
@@ -166,17 +169,17 @@ void print_status(RIP_MANAGER_INFO *rmi) {
 
             sprintf(status_str, "buffering - %c ", m_buffer_chars[buffering_tick]);
 
-            print_to_console("[%14s] %.50s\r", status_str, rmi->filename);
+            print_to_console("[%14s] %.50s\r", status_str, snapshot.filename);
             break;
 
         case RM_STATUS_RIPPING:
-            if (rmi->track_count < prefs->dropcount) {
+            if (snapshot.track_count < snapshot.dropcount) {
                 strcpy(status_str, "skipping...   ");
             } else {
                 strcpy(status_str, "ripping...    ");
             }
-            format_byte_size(filesize_str, rmi->filesize);
-            print_to_console("[%14s] %.50s [%7s]\r", status_str, rmi->filename, filesize_str);
+            format_byte_size(filesize_str, snapshot.filesize);
+            print_to_console("[%14s] %.50s [%7s]\r", status_str, snapshot.filename, filesize_str);
             break;
         case RM_STATUS_RECONNECTING:
             strcpy(status_str, "re-connecting..");
@@ -189,12 +192,12 @@ void print_status(RIP_MANAGER_INFO *rmi) {
     if (!printed_fullinfo) {
         print_to_console("stream: %s\n"
                          "server name: %s\n",
-                         rmi->streamname, rmi->server_name);
-        if (rmi->http_bitrate > 0) {
-            print_to_console("declared bitrate: %d\n", rmi->http_bitrate);
+                         snapshot.streamname, snapshot.server_name);
+        if (snapshot.http_bitrate > 0) {
+            print_to_console("declared bitrate: %d\n", snapshot.http_bitrate);
         }
-        if (rmi->meta_interval != NO_META_INTERVAL) {
-            print_to_console("meta interval: %d\n", rmi->meta_interval);
+        if (snapshot.meta_interval != NO_META_INTERVAL) {
+            print_to_console("meta interval: %d\n", snapshot.meta_interval);
         }
         printed_fullinfo = true;
     }
@@ -217,17 +220,17 @@ void rip_callback(RIP_MANAGER_INFO *rmi, enum RipMessage message, void *data) {
     case RM_ERROR:
         err = (ERROR_INFO *)data;
         fprintf(stderr, "\nerror %d [%s]\n", err->error_code, err->error_str);
-        m_alldone = true;
+        g_atomic_int_set(&m_alldone, 1);
         break;
     case RM_DONE:
         print_to_console("bye..\n");
-        m_alldone = true;
+        g_atomic_int_set(&m_alldone, 1);
         break;
     case RM_NEW_TRACK:
         print_to_console("\n");
         break;
     case RM_STARTED:
-        m_started = true;
+        g_atomic_int_set(&m_started, 1);
         break;
     case RM_TRACK_DUPLICATE:
         print_to_console("\nDuplicate recording skipped: %s\n", (char *)data);

@@ -14,7 +14,7 @@ typedef struct FFmpegStreamConfig {
     const char *user_agent;
     int timeout_ms;
     int abort_fd;
-    volatile int *running;
+    gint *running;
 } FFmpegStreamConfig;
 
 typedef struct FFmpegStreamInfo {

@@ -8,7 +8,7 @@
       "bom-ref": "streamripper2",
       "type": "application",
       "name": "streamripper2",
-      "version": "1.64.6.2",
+      "version": "2.0.0",
       "description": "Records Shoutcast and Icecast streams and splits them into tracks",
       "licenses": [
         { "license": { "id": "GPL-2.0-only" } }
