@@ -11,7 +11,7 @@
 
 static int completed, duplicates;
 
-static void record_result(RIP_MANAGER_INFO *rmi, int message, void *data) {
+static void record_result(RIP_MANAGER_INFO *rmi, enum RipMessage message, void *data) {
     (void)rmi;
     assert(data);
     if (message == RM_TRACK_DONE)
@@ -107,7 +107,7 @@ int main(int argc, char **argv) {
     fingerprint_worker_free(worker);
 
     copy_file(argv[1], source);
-    g_setenv("PATH", "/nonexistent", TRUE);
+    g_setenv("PATH", "/nonexistent", true);
     worker = fingerprint_worker_new(root, incomplete, NULL);
     assert(fingerprint_worker_submit(worker, source, existing) == SR_SUCCESS);
     fingerprint_worker_stop(worker);
@@ -120,7 +120,7 @@ int main(int argc, char **argv) {
     assert(g_remove(saved_path) == 0);
     assert(g_remove(existing) == 0);
     if (original_path)
-        g_setenv("PATH", original_path, TRUE);
+        g_setenv("PATH", original_path, true);
     else
         g_unsetenv("PATH");
     g_free(original_path);
@@ -221,8 +221,8 @@ int main(int argc, char **argv) {
             "  /bin/sleep 0.02\n  n=$((n + 1))\ndone\nexit 1\n",
             -1, NULL));
         assert(g_chmod(mock_ffmpeg, 0700) == 0);
-        g_setenv("FP_RELEASE", release, TRUE);
-        g_setenv("PATH", mock_dir, TRUE);
+        g_setenv("FP_RELEASE", release, true);
+        g_setenv("PATH", mock_dir, true);
         worker = fingerprint_worker_new(root, incomplete, NULL);
         start = g_get_monotonic_time();
         for (i = 0; i < 9; i++) {
@@ -244,7 +244,7 @@ int main(int argc, char **argv) {
         assert(count == 9);
         fingerprint_worker_free(worker);
         if (old_path)
-            g_setenv("PATH", old_path, TRUE);
+            g_setenv("PATH", old_path, true);
         else
             g_unsetenv("PATH");
         g_unsetenv("FP_RELEASE");
@@ -264,25 +264,25 @@ int main(int argc, char **argv) {
     rmi.status_callback = record_result;
     strcpy(track.artist, "Artist");
     strcpy(track.title, "First");
-    assert(filelib_init(&rmi, TRUE, FALSE, 0, FALSE, FALSE, CONTENT_TYPE_MP3, root, "%A - %T", "",
-                        FALSE, FALSE, "Station") == SR_SUCCESS);
+    assert(filelib_init(&rmi, true, false, 0, false, false, CONTENT_TYPE_MP3, root, "%A - %T", "",
+                        false, "Station") == SR_SUCCESS);
     assert(g_file_get_contents(argv[1], &contents, &length, NULL));
     assert(filelib_start(&rmi, &track) == SR_SUCCESS);
     assert(filelib_write_track(&rmi, contents, length) == SR_SUCCESS);
-    assert(filelib_end(&rmi, &track, OVERWRITE_FINGERPRINT, FALSE, fullpath) == SR_SUCCESS);
+    assert(filelib_end(&rmi, &track, OVERWRITE_FINGERPRINT, false, fullpath) == SR_SUCCESS);
     assert(!*fullpath);
     g_free(contents);
     strcpy(track.title, "Second");
     assert(g_file_get_contents(argv[2], &contents, &length, NULL));
     assert(filelib_start(&rmi, &track) == SR_SUCCESS);
     assert(filelib_write_track(&rmi, contents, length) == SR_SUCCESS);
-    assert(filelib_end(&rmi, &track, OVERWRITE_FINGERPRINT, FALSE, fullpath) == SR_SUCCESS);
+    assert(filelib_end(&rmi, &track, OVERWRITE_FINGERPRINT, false, fullpath) == SR_SUCCESS);
     g_free(contents);
     strcpy(track.title, "First");
     assert(g_file_get_contents(argv[4], &contents, &length, NULL));
     assert(filelib_start(&rmi, &track) == SR_SUCCESS);
     assert(filelib_write_track(&rmi, contents, length) == SR_SUCCESS);
-    assert(filelib_end(&rmi, &track, OVERWRITE_FINGERPRINT, FALSE, fullpath) == SR_SUCCESS);
+    assert(filelib_end(&rmi, &track, OVERWRITE_FINGERPRINT, false, fullpath) == SR_SUCCESS);
     g_free(contents);
     filelib_shutdown(&rmi);
     assert(completed == 2 && duplicates == 1);

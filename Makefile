@@ -7,11 +7,12 @@ endif
 
 PREFIX ?= /usr/local
 BUILD ?= build
-PROGRAM ?= streamripper
+PROGRAM ?= streamripper2
 
 CC ?= gcc
 CFLAGS ?= -g -O2
-CFLAGS += -Wall -Wextra -MMD -MP -Ilibripper $(shell $(PKG_CONFIG) --cflags $(PKGS))
+WERROR ?= -Werror
+CFLAGS += -Wall -Wextra -Wshadow -Wcast-qual $(WERROR) -MMD -MP -Ilibripper $(shell $(PKG_CONFIG) --cflags $(PKGS))
 CFLAGS += $(EXTRA_CFLAGS)
 LDFLAGS += $(EXTRA_LDFLAGS)
 LDLIBS = $(shell $(PKG_CONFIG) --libs $(PKGS)) -lm -pthread
@@ -24,7 +25,7 @@ LIB = $(BUILD)/libripper.a
 
 all: $(PROGRAM)
 
-$(PROGRAM): $(BUILD)/streamripper.o $(LIB)
+$(PROGRAM): $(BUILD)/streamripper2.o $(LIB)
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 $(LIB): $(LIB_OBJS)
@@ -33,7 +34,7 @@ $(LIB): $(LIB_OBJS)
 $(BUILD)/%.o: libripper/%.c | $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(BUILD)/streamripper.o: console/streamripper.c | $(BUILD)
+$(BUILD)/streamripper2.o: console/streamripper2.c | $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD):
@@ -59,14 +60,14 @@ format-check:
 	exit $$status
 
 coverage:
-	$(MAKE) BUILD=build/coverage PROGRAM=build/coverage/streamripper \
+	$(MAKE) BUILD=build/coverage PROGRAM=build/coverage/streamripper2 \
 		EXTRA_CFLAGS="--coverage -O0" EXTRA_LDFLAGS="--coverage" all
 	lcov --zerocounters --directory build/coverage
 	lcov --capture --initial --branch-coverage --directory build/coverage \
 		--include '*/libripper/*.c' --include '*/console/*.c' \
 		--output-file build/coverage/baseline.info
 	$(MAKE) -C tests test LIBRIPPER_PATH=../build/coverage \
-		STREAMRIPPER=../build/coverage/streamripper TEST_BUILD=../build/coverage/tests \
+		STREAMRIPPER=../build/coverage/streamripper2 TEST_BUILD=../build/coverage/tests \
 		EXTRA_CFLAGS="--coverage -O0" EXTRA_LDFLAGS="--coverage"
 	lcov --capture --branch-coverage --directory build/coverage \
 		--include '*/libripper/*.c' --include '*/console/*.c' \
@@ -79,11 +80,11 @@ coverage:
 	awk -f tests/coverage_gate.awk build/coverage/coverage.info
 
 install: $(PROGRAM)
-	install -D -m 755 $(PROGRAM) $(DESTDIR)$(PREFIX)/bin/streamripper
-	install -D -m 644 streamripper.1 $(DESTDIR)$(PREFIX)/share/man/man1/streamripper.1
+	install -D -m 755 $(PROGRAM) $(DESTDIR)$(PREFIX)/bin/streamripper2
+	install -D -m 644 streamripper2.1 $(DESTDIR)$(PREFIX)/share/man/man1/streamripper2.1
 
 clean:
-	rm -rf $(BUILD) streamripper
+	rm -rf $(BUILD) streamripper2
 	$(MAKE) -C tests clean
 
 -include $(wildcard $(BUILD)/*.d)

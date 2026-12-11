@@ -1,12 +1,16 @@
 import http.server
 import os
 import pathlib
+import re
 import signal
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+
+# The CLI reports a failed rip as "error <code> [<message>]" on stderr
+ERROR_REPORT = re.compile(r"^error \d+ \[", re.M)
 
 
 def check_interrupt(executable, home, env, fixture, reconnect=False):
@@ -80,7 +84,7 @@ def check_interrupt(executable, home, env, fixture, reconnect=False):
                 raise AssertionError("Recording did not resume after reconnection")
         process.send_signal(signal.SIGINT)
         stdout, stderr = process.communicate(timeout=15)
-        assert process.returncode == 0 and "error -" not in stderr, (stdout, stderr)
+        assert process.returncode == 0 and not ERROR_REPORT.search(stderr), (stdout, stderr)
     finally:
         if process and process.poll() is None:
             process.kill()
@@ -107,7 +111,7 @@ def check_splitpoint_options(run, home, source):
             "--xs2", f"--xs-silence-length={silence}",
             f"--xs-search-window={window}",
         )
-        assert result.returncode == 0 and "error -" not in result.stderr, result.stderr
+        assert result.returncode == 0 and not ERROR_REPORT.search(result.stderr), result.stderr
         trace = log.read_text()
         assert f"xs_silence_length: {expected_silence}\n" in trace
         assert f"xs_search_window: {expected_first},{expected_second}\n" in trace
@@ -118,8 +122,21 @@ def check_splitpoint_options(run, home, source):
             str(source), "-A", "-c", "-M", "1", "--quiet", "--debug",
             "--xs2", f"--xs-min-volume={volume}",
         )
-        assert result.returncode == 0 and "error -" not in result.stderr, result.stderr
+        assert result.returncode == 0 and not ERROR_REPORT.search(result.stderr), result.stderr
         assert f"xs_min_volume: {expected_volume}\n" in log.read_text()
+
+    # The documented underscore spelling must behave like the hyphenated one
+    log.unlink(missing_ok=True)
+    result = run(
+        str(source), "-A", "-c", "-M", "1", "--quiet", "--debug",
+        "--xs2", "--xs_silence_length=100", "--xs_search_window=70:150",
+        "--xs_min_volume=7",
+    )
+    assert result.returncode == 0 and not ERROR_REPORT.search(result.stderr), result.stderr
+    trace = log.read_text()
+    assert "xs_silence_length: 100\n" in trace
+    assert "xs_search_window: 100,150\n" in trace
+    assert "xs_min_volume: 7\n" in trace
 
 
 def check_index_playlist(executable, home, env, fixture):
@@ -170,7 +187,7 @@ def check_index_playlist(executable, home, env, fixture):
              "-d", home, "-s", "-c", "-M", "1", "-a", "indexed", "--quiet"],
             cwd=home, env=env, capture_output=True, text=True, timeout=20,
         )
-        assert result.returncode == 0 and "error -" not in result.stderr, result.stderr
+        assert result.returncode == 0 and not ERROR_REPORT.search(result.stderr), result.stderr
         assert {"/", "/station.m3u", "/audio.mp3"}.issubset(requests), requests
         assert pathlib.Path(home, "indexed.mp3").stat().st_size >= 1024 * 1024
         timed = subprocess.run(
@@ -178,7 +195,7 @@ def check_index_playlist(executable, home, env, fixture):
              "-d", home, "-s", "-c", "-l", "2", "-a", "timed", "--stderr"],
             cwd=home, env=env, capture_output=True, text=True, timeout=20,
         )
-        assert timed.returncode == 0 and "error -" not in timed.stderr, timed.stderr
+        assert timed.returncode == 0 and not ERROR_REPORT.search(timed.stderr), timed.stderr
         assert "Connecting..." in timed.stderr
         assert "Time to stop is here" in timed.stderr
         assert pathlib.Path(home, "timed.mp3").stat().st_size > 0
@@ -206,7 +223,7 @@ def main():
         no_args = run()
         assert no_args.returncode == 2 and "Usage" in no_args.stdout
         version = run("-v")
-        assert version.returncode == 0 and "Streamripper" in version.stdout
+        assert version.returncode == 0 and "Streamripper2" in version.stdout
         assert run("--version").returncode == 0
         fingerprint_option = run("http://example.invalid/", "-o", "fingerprint", "-h")
         assert fingerprint_option.returncode == 0, fingerprint_option.stderr
@@ -267,7 +284,7 @@ def main():
         assert result.returncode == 0 and not old.exists() and recent.exists(), result.stderr
         result = run(str(source), "-d", home, "-s", "-c", "-M", "1",
                      "-a", "recording", "--quiet")
-        assert result.returncode == 0 and "error -" not in result.stderr, result.stderr
+        assert result.returncode == 0 and not ERROR_REPORT.search(result.stderr), result.stderr
         recording = pathlib.Path(home, "recording.mp3")
         assert recording.stat().st_size >= 1024 * 1024
         assert recording.stat().st_size < source.stat().st_size

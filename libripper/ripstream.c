@@ -34,15 +34,15 @@
 /*****************************************************************************
  * Private functions
  *****************************************************************************/
-static error_code find_sep(RIP_MANAGER_INFO *rmi, u_long *pos1, u_long *pos2);
+static error_code find_sep(RIP_MANAGER_INFO *rmi, size_t *pos1, size_t *pos2);
 static error_code start_track_mp3(RIP_MANAGER_INFO *rmi, TRACK_INFO *ti);
-static error_code end_track_mp3(RIP_MANAGER_INFO *rmi, u_long pos1, u_long pos2, TRACK_INFO *ti);
+static error_code end_track_mp3(RIP_MANAGER_INFO *rmi, size_t pos1, size_t pos2, TRACK_INFO *ti);
 static void compute_cbuf2_size(RIP_MANAGER_INFO *rmi, SPLITPOINT_OPTIONS *sp_opt, int bitrate,
                                int meta_interval);
 static int ms_to_bytes(int ms, int bitrate);
 static int bytes_to_secs(unsigned int bytes, int bitrate);
 static void clear_track_info(TRACK_INFO *ti);
-static int ripstream_recvall(RIP_MANAGER_INFO *rmi, char *buffer, int size);
+static error_code ripstream_recvall(RIP_MANAGER_INFO *rmi, char *buffer, int size);
 static error_code get_track_from_metadata(RIP_MANAGER_INFO *rmi, int size, char *newtrack);
 static error_code get_stream_data(RIP_MANAGER_INFO *rmi, char *data_buf, char *track_buf);
 static error_code ripstream_rip_mp3(RIP_MANAGER_INFO *rmi);
@@ -105,7 +105,7 @@ void ripstream_clear(RIP_MANAGER_INFO *rmi) {
     rmi->track_count = 0;
 }
 
-static BOOL is_track_changed(RIP_MANAGER_INFO *rmi) {
+static bool is_track_changed(RIP_MANAGER_INFO *rmi) {
     TRACK_INFO *old = &rmi->old_track;
     TRACK_INFO *cur = &rmi->current_track;
 
@@ -115,11 +115,11 @@ static BOOL is_track_changed(RIP_MANAGER_INFO *rmi) {
     if (!strcmp(old->artist, cur->artist) && !strcmp(old->title, cur->title) &&
         !strcmp(old->album, cur->album) && !strcmp(old->track_p, cur->track_p) &&
         !strcmp(old->year, cur->year)) {
-        return 0;
+        return false;
     }
 
     /* Otherwise, there was a change. */
-    return 1;
+    return true;
 }
 
 static void debug_track_info(TRACK_INFO *ti, char *tag) {
@@ -146,7 +146,7 @@ static void clear_track_info(TRACK_INFO *ti) {
     ti->track_p[0] = 0;
     ti->track_a[0] = 0;
     ti->year[0] = 0;
-    ti->save_track = TRUE;
+    ti->save_track = true;
 }
 
 static void copy_track_info(TRACK_INFO *dest, TRACK_INFO *src) {
@@ -227,7 +227,7 @@ static error_code ripstream_rip_ogg(RIP_MANAGER_INFO *rmi) {
 static error_code ripstream_rip_mp3(RIP_MANAGER_INFO *rmi) {
     int ret;
     int real_ret = SR_SUCCESS;
-    u_long extract_size;
+    size_t extract_size;
 
     /* get the data & meta-data from the stream */
     debug_printf("RIPSTREAM_RIP_MP3: top of loop\n");
@@ -298,16 +298,16 @@ static error_code ripstream_rip_mp3(RIP_MANAGER_INFO *rmi) {
 
     /* First time through, so start a track. */
     if (rmi->ripstream_first_time_through) {
-        int ret;
+        int start_ret;
         debug_printf("First time through...\n");
         if (!rmi->current_track.have_track_info) {
             strcpy(rmi->current_track.raw_metadata, rmi->no_meta_name);
         }
         strcpy(rmi->current_track.track_a, "0");
-        ret = start_track_mp3(rmi, &rmi->current_track);
-        if (ret != SR_SUCCESS) {
-            debug_printf("start_track_mp3 failed(#1): %d\n", ret);
-            return ret;
+        start_ret = start_track_mp3(rmi, &rmi->current_track);
+        if (start_ret != SR_SUCCESS) {
+            debug_printf("start_track_mp3 failed(#1): %d\n", start_ret);
+            return start_ret;
         }
         rmi->ripstream_first_time_through = 0;
         copy_track_info(&rmi->old_track, &rmi->current_track);
@@ -335,7 +335,7 @@ static error_code ripstream_rip_mp3(RIP_MANAGER_INFO *rmi) {
 
     if (rmi->find_silence == 0) {
         /* Find separation point */
-        u_long pos1, pos2;
+        size_t pos1, pos2;
         debug_printf("m_find_silence == 0\n");
         ret = find_sep(rmi, &pos1, &pos2);
         if (ret == SR_ERROR_REQUIRED_WINDOW_EMPTY) {
@@ -367,7 +367,7 @@ static error_code ripstream_rip_mp3(RIP_MANAGER_INFO *rmi) {
 
     /* If buffer almost full, dump extra to current song. */
     if (cbuf2_get_free(&rmi->cbuf2) < rmi->getbuffer_size) {
-        u_long curr_song;
+        size_t curr_song;
         debug_printf("cbuf2_get_free < getbuffer_size\n");
         extract_size = rmi->getbuffer_size - cbuf2_get_free(&rmi->cbuf2);
         ret = cbuf2_extract(&rmi->cbuf2, rmi->getbuffer, extract_size, &curr_song);
@@ -378,7 +378,7 @@ static error_code ripstream_rip_mp3(RIP_MANAGER_INFO *rmi) {
 
         /* Post to caller */
         if (curr_song < extract_size) {
-            u_long curr_song_bytes = extract_size - curr_song;
+            size_t curr_song_bytes = extract_size - curr_song;
             rmi->cue_sheet_bytes += curr_song_bytes;
             ret = rip_manager_put_data(rmi, &rmi->getbuffer[curr_song], curr_song_bytes);
             if (ret != SR_SUCCESS) {
@@ -391,7 +391,7 @@ static error_code ripstream_rip_mp3(RIP_MANAGER_INFO *rmi) {
     return real_ret;
 }
 
-static error_code find_sep(RIP_MANAGER_INFO *rmi, u_long *pos1, u_long *pos2) {
+static error_code find_sep(RIP_MANAGER_INFO *rmi, size_t *pos1, size_t *pos2) {
     SPLITPOINT_OPTIONS *sp_opt = &rmi->prefs->sp_opt;
     int rw_start, rw_end, sw_sil;
     int ret;
@@ -404,11 +404,11 @@ static error_code find_sep(RIP_MANAGER_INFO *rmi, u_long *pos1, u_long *pos2) {
         return SR_ERROR_REQUIRED_WINDOW_EMPTY;
     }
     rw_end = rmi->cbuf2.item_count - rmi->rw_end_to_cb_end;
-    if (rw_end <= rw_start || (u_long)rw_end > rmi->cbuf2.item_count) {
+    if (rw_end <= rw_start || (size_t)rw_end > rmi->cbuf2.item_count) {
         return SR_ERROR_REQUIRED_WINDOW_EMPTY;
     }
 
-    debug_printf("search window (bytes): [%d,%d] within %d\n", rw_start, rw_end,
+    debug_printf("search window (bytes): [%d,%d] within %zu\n", rw_start, rw_end,
                  rmi->cbuf2.item_count);
 
     if (rmi->http_info.content_type != CONTENT_TYPE_MP3) {
@@ -430,7 +430,7 @@ static error_code find_sep(RIP_MANAGER_INFO *rmi, u_long *pos1, u_long *pos2) {
         debug_printf("PEEK OK\n");
 
         /* Find silence point */
-        if (sp_opt->xs == 0) {
+        if (sp_opt->xs == XS_NONE) {
             ret = ffmpeg_find_silence(buf, bufsize, rmi->rw_start_to_sw_start, 0, 0, 0, 0,
                                       sp_opt->xs_min_volume, pos1, pos2);
         } else {
@@ -451,7 +451,7 @@ static error_code find_sep(RIP_MANAGER_INFO *rmi, u_long *pos1, u_long *pos2) {
 // pos1 is pos of last byte in previous track
 // pos2 is pos of first byte in next track
 // These positions are relative to cbuf2->read_index
-static error_code end_track_mp3(RIP_MANAGER_INFO *rmi, u_long pos1, u_long pos2, TRACK_INFO *ti) {
+static error_code end_track_mp3(RIP_MANAGER_INFO *rmi, size_t pos1, size_t pos2, TRACK_INFO *ti) {
     int ret;
     char *buf;
 
@@ -479,7 +479,7 @@ static error_code end_track_mp3(RIP_MANAGER_INFO *rmi, u_long pos1, u_long pos2,
     if (GET_ADD_ID3V1(rmi->prefs->flags)) {
         ID3V1Tag id3v1;
         memset(&id3v1, '\000', sizeof(id3v1));
-        strncpy(id3v1.tag, "TAG", strlen("TAG"));
+        memcpy(id3v1.tag, "TAG", strlen("TAG"));
         if (id3v1_field_from_utf8(id3v1.artist, sizeof(id3v1.artist), ti->artist) < 0 ||
             id3v1_field_from_utf8(id3v1.songtitle, sizeof(id3v1.songtitle), ti->title) < 0 ||
             id3v1_field_from_utf8(id3v1.album, sizeof(id3v1.album), ti->album) < 0 ||
@@ -688,7 +688,7 @@ static void compute_cbuf2_size(RIP_MANAGER_INFO *rmi, SPLITPOINT_OPTIONS *sp_opt
     int xs_padding_2;
 
     debug_printf("---------------------------------------------------\n");
-    debug_printf("xs: %d\n", sp_opt->xs);
+    debug_printf("xs: %d\n", (int)sp_opt->xs);
     debug_printf("xs_search_window: %d,%d\n", sp_opt->xs_search_window_1,
                  sp_opt->xs_search_window_2);
     debug_printf("xs_silence_length: %d\n", sp_opt->xs_silence_length);
@@ -700,7 +700,7 @@ static void compute_cbuf2_size(RIP_MANAGER_INFO *rmi, SPLITPOINT_OPTIONS *sp_opt
     debug_printf("---------------------------------------------------\n");
 
     /* If xs-none, clear out the other xs options */
-    if (sp_opt->xs == 0) {
+    if (sp_opt->xs == XS_NONE) {
         xs_silence_length = 0;
         xs_search_window_1 = 0;
         xs_search_window_2 = 0;
@@ -799,16 +799,18 @@ static void compute_cbuf2_size(RIP_MANAGER_INFO *rmi, SPLITPOINT_OPTIONS *sp_opt
     debug_printf("m_rw_start_to_sw_start: %d\n", rmi->rw_start_to_sw_start);
 }
 
-/* GCS: This used to be myrecv in rip_manager.c */
-static int ripstream_recvall(RIP_MANAGER_INFO *rmi, char *buffer, int size) {
-    int ret;
+/* Reads exactly size bytes or returns an error */
+static error_code ripstream_recvall(RIP_MANAGER_INFO *rmi, char *buffer, int size) {
+    error_code ret;
+    size_t received = 0;
+
     if (rmi->ffmpeg_stream) {
-        ret = ffmpeg_stream_read_data(rmi->ffmpeg_stream, buffer, size);
+        ret = ffmpeg_stream_read_data(rmi->ffmpeg_stream, buffer, size, &received);
     } else {
-        ret = socklib_recvall(rmi, &rmi->stream_sock, buffer, size, rmi->prefs->timeout);
+        ret = socklib_recvall(rmi, &rmi->stream_sock, buffer, size, rmi->prefs->timeout, &received);
     }
-    if (ret >= 0 && ret != size) {
-        debug_printf("rip_manager_recv: expected %d, got %d\n", size, ret);
+    if (ret == SR_SUCCESS && received != (size_t)size) {
+        debug_printf("rip_manager_recv: expected %d, got %zu\n", size, received);
         ret = SR_ERROR_RECV_FAILED;
     }
     return ret;
@@ -816,14 +818,14 @@ static int ripstream_recvall(RIP_MANAGER_INFO *rmi, char *buffer, int size) {
 
 /* Data followed by meta-data */
 static error_code get_stream_data(RIP_MANAGER_INFO *rmi, char *data_buf, char *track_buf) {
-    int ret = 0;
+    error_code ret;
     unsigned char c;
     char newtrack[MAX_TRACK_LEN];
 
     *track_buf = 0;
     rmi->current_track.have_track_info = 0;
     ret = ripstream_recvall(rmi, data_buf, rmi->getbuffer_size);
-    if (ret <= 0)
+    if (ret != SR_SUCCESS)
         return ret;
 
     if (rmi->ffmpeg_stream) {
@@ -836,7 +838,7 @@ static error_code get_stream_data(RIP_MANAGER_INFO *rmi, char *data_buf, char *t
         return SR_SUCCESS;
     }
 
-    if ((ret = ripstream_recvall(rmi, (char *)&c, 1)) <= 0)
+    if ((ret = ripstream_recvall(rmi, (char *)&c, 1)) != SR_SUCCESS)
         return ret;
 
     debug_printf("METADATA LEN: %d\n", (int)c);
@@ -862,7 +864,7 @@ static error_code get_stream_data(RIP_MANAGER_INFO *rmi, char *data_buf, char *t
 
 static error_code get_track_from_metadata(RIP_MANAGER_INFO *rmi, int size, char *newtrack) {
     int i;
-    int ret;
+    error_code ret;
     char *namebuf;
     char *p;
     gchar *gnamebuf;
@@ -870,14 +872,15 @@ static error_code get_track_from_metadata(RIP_MANAGER_INFO *rmi, int size, char 
     /* Default is no track info */
     *newtrack = 0;
 
-    if ((namebuf = malloc(size)) == NULL)
+    if ((namebuf = malloc((size_t)size + 1)) == NULL)
         return SR_ERROR_CANT_ALLOC_MEMORY;
 
     ret = ripstream_recvall(rmi, namebuf, size);
-    if (ret <= 0) {
+    if (ret != SR_SUCCESS) {
         free(namebuf);
         return ret;
     }
+    namebuf[size] = '\0';
 
     debug_printf("METADATA TITLE\n");
     for (i = 0; i < size; i++) {

@@ -290,7 +290,7 @@ static int discover_stream_from_index(FFmpegStream *stream, const FFmpegStreamCo
     return 0;
 }
 
-static int ffmpeg_codec_to_content_type(enum AVCodecID codec_id) {
+static enum ContentType ffmpeg_codec_to_content_type(enum AVCodecID codec_id) {
     switch (codec_id) {
     case AV_CODEC_ID_MP3:
         return CONTENT_TYPE_MP3;
@@ -435,8 +435,8 @@ static int64_t seek_memory_buffer(void *opaque, int64_t offset, int whence) {
 
 error_code ffmpeg_find_silence(const char *input, int input_size, int search_start_ms,
                                int search_window_ms, int silence_ms, int padding_before_ms,
-                               int padding_after_ms, int minimum_volume, u_long *position_before,
-                               u_long *position_after) {
+                               int padding_after_ms, int minimum_volume, size_t *position_before,
+                               size_t *position_after) {
     const AVCodec *codec;
     AVCodecContext *decoder = NULL;
     AVFormatContext *format = NULL;
@@ -639,10 +639,10 @@ position_split:
                        1;
     *position_after = sample_to_byte(decoded_frames, decoded_count,
                                      split_sample - padding_after_ms * best_sample_rate / 1000);
-    if (*position_before >= (u_long)input_size) {
+    if (*position_before >= (size_t)input_size) {
         *position_before = input_size - 1;
     }
-    if (*position_after >= (u_long)input_size) {
+    if (*position_after >= (size_t)input_size) {
         *position_after = input_size - 1;
     }
 
@@ -875,10 +875,13 @@ error_code ffmpeg_stream_read_packet(FFmpegStream *stream, AVPacket *packet) {
     }
 }
 
-error_code ffmpeg_stream_read_data(FFmpegStream *stream, char *buffer, int size) {
+error_code ffmpeg_stream_read_data(FFmpegStream *stream, char *buffer, int size, size_t *received) {
     int copied = 0;
     error_code ret;
 
+    if (received) {
+        *received = 0;
+    }
     if (!stream || !buffer || size < 0) {
         return SR_ERROR_INVALID_PARAM;
     }
@@ -913,7 +916,10 @@ error_code ffmpeg_stream_read_data(FFmpegStream *stream, char *buffer, int size)
                     }
                     if (copied > 0) {
                         memset(buffer + copied, 0, size - copied);
-                        return size;
+                        if (received) {
+                            *received = (size_t)size;
+                        }
+                        return SR_SUCCESS;
                     }
                 }
                 return ret;
@@ -956,7 +962,10 @@ error_code ffmpeg_stream_read_data(FFmpegStream *stream, char *buffer, int size)
         }
     }
 
-    return copied;
+    if (received) {
+        *received = (size_t)copied;
+    }
+    return SR_SUCCESS;
 }
 
 int ffmpeg_stream_get_metadata(FFmpegStream *stream, char *metadata, int metadata_size) {

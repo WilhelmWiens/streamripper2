@@ -21,11 +21,9 @@
  *     void (*status_callback)(RIP_MANAGER_INFO* rmi,
  *                              int message, void *data));
  *   Functions
- *     void rip_manager_init (void);
  *     error_code rip_manager_start (RIP_MANAGER_INFO **rmi,
  *	  STREAM_PREFS *prefs, RIP_MANAGER_CALLBACK status_callback);
  *     void rip_manager_stop (RIP_MANAGER_INFO *rmi);
- *     void rip_manager_cleanup (void);
  *
  *****************************************************************************/
 #include <stdio.h>
@@ -34,6 +32,7 @@
 #include <time.h>
 
 #include <errno.h>
+#include <inttypes.h>
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -54,11 +53,11 @@
  * Private functions
  *****************************************************************************/
 static gpointer ripthread(gpointer thread_arg);
-static void post_status(RIP_MANAGER_INFO *rmi, int status);
+static void post_status(RIP_MANAGER_INFO *rmi, enum RipStatus status);
 
 static void started_signal(RIP_MANAGER_INFO *rmi) {
     g_mutex_lock(&rmi->started_lock);
-    rmi->started_signaled = TRUE;
+    rmi->started_signaled = true;
     g_cond_broadcast(&rmi->started_cond);
     g_mutex_unlock(&rmi->started_lock);
 }
@@ -77,18 +76,14 @@ void destroy_subsystems(RIP_MANAGER_INFO *rmi);
 /******************************************************************************
  * Private Vars
  *****************************************************************************/
-static const char *overwrite_opt_strings[] = {"", // UNKNOWN
-                                              "always",  "never",      "larger",
-                                              "version", "fingerprint"};
+static const char *const overwrite_opt_strings[] = {
+    [OVERWRITE_UNKNOWN] = "",        [OVERWRITE_ALWAYS] = "always",
+    [OVERWRITE_NEVER] = "never",     [OVERWRITE_LARGER] = "larger",
+    [OVERWRITE_VERSION] = "version", [OVERWRITE_FINGERPRINT] = "fingerprint"};
 
 /******************************************************************************
  * Public functions
  *****************************************************************************/
-void rip_manager_init(void) {
-    errors_init();
-    socklib_init();
-}
-
 /* Create a RMI structure and start the ripping thread */
 error_code rip_manager_start(RIP_MANAGER_INFO **rmip, STREAM_PREFS *prefs,
                              RIP_MANAGER_CALLBACK status_callback) {
@@ -104,7 +99,7 @@ error_code rip_manager_start(RIP_MANAGER_INFO **rmip, STREAM_PREFS *prefs,
         return SR_ERROR_CANT_ALLOC_MEMORY;
     memset(rmi, 0, sizeof(RIP_MANAGER_INFO));
     rmi->stream_sock.s = -1;
-    rmi->stream_sock.closed = TRUE;
+    rmi->stream_sock.closed = true;
     rmi->filelib_info.m_file = -1;
     rmi->filelib_info.m_show_file = -1;
     rmi->filelib_info.m_cue_file = -1;
@@ -148,7 +143,13 @@ void rip_manager_stop(RIP_MANAGER_INFO *rmi) {
     if (rmi->started) {
         /* Write to pipe so ripping thread will exit select() */
         debug_printf("Writing to abort_pipe.\n");
-        write(rmi->abort_pipe[1], "0", 1);
+        ssize_t written;
+        do {
+            written = write(rmi->abort_pipe[1], "0", 1);
+        } while (written < 0 && errno == EINTR);
+        if (written != 1) {
+            debug_printf("Writing to abort_pipe failed: %s\n", g_strerror(errno));
+        }
 
         // Make sure the ripping started before we try to stop
         debug_printf("Waiting for m_started_sem...\n");
@@ -179,23 +180,19 @@ void rip_manager_stop(RIP_MANAGER_INFO *rmi) {
     g_cond_clear(&rmi->started_cond);
 }
 
-void rip_manager_cleanup(void) {
-    socklib_cleanup();
-}
-
 /******************************************************************************
  * Private functions
  *****************************************************************************/
 static void post_error(RIP_MANAGER_INFO *rmi, error_code err) {
     ERROR_INFO err_info;
     err_info.error_code = err;
-    strcpy(err_info.error_str, errors_get_string(err));
+    g_strlcpy(err_info.error_str, errors_get_string(err), sizeof(err_info.error_str));
     debug_printf("post_error: %d %s\n", err_info.error_code, err_info.error_str);
     rmi->status_callback(rmi, RM_ERROR, &err_info);
 }
 
-static void post_status(RIP_MANAGER_INFO *rmi, int status) {
-    if (status != 0)
+static void post_status(RIP_MANAGER_INFO *rmi, enum RipStatus status) {
+    if (status != RM_STATUS_NONE)
         rmi->status = status;
     rmi->status_callback(rmi, RM_UPDATE, 0);
 }
@@ -213,15 +210,6 @@ static void compose_console_string(RIP_MANAGER_INFO *rmi, TRACK_INFO *ti) {
 error_code rip_manager_start_track(RIP_MANAGER_INFO *rmi, TRACK_INFO *ti) {
     int ret;
 
-#if defined(commmentout)
-    /* GCS FIX -- here is where i would compose the incomplete filename */
-    char *trackname = ti->raw_metadata;
-    debug_printf("rip_manager_start_track: %s\n", trackname);
-    if (rmi->write_data && (ret = filelib_start(trackname)) != SR_SUCCESS) {
-        return ret;
-    }
-#endif
-
     rmi->write_data = ti->save_track;
 
     if (rmi->write_data && (ret = filelib_start(rmi, ti)) != SR_SUCCESS) {
@@ -234,7 +222,7 @@ error_code rip_manager_start_track(RIP_MANAGER_INFO *rmi, TRACK_INFO *ti) {
     compose_console_string(rmi, ti);
     rmi->filename[SR_MAX_PATH - 1] = '\0';
     rmi->status_callback(rmi, RM_NEW_TRACK, (void *)rmi->filename);
-    post_status(rmi, 0);
+    post_status(rmi, RM_STATUS_NONE);
 
     return SR_SUCCESS;
 }
@@ -255,7 +243,7 @@ error_code rip_manager_end_track(RIP_MANAGER_INFO *rmi, TRACK_INFO *ti) {
         if (ret != SR_SUCCESS)
             return ret;
     }
-    post_status(rmi, 0);
+    post_status(rmi, RM_STATUS_NONE);
 
     if (mfullpath[0] || rmi->prefs->overwrite != OVERWRITE_FINGERPRINT) {
         utf8_copy(fullpath, mfullpath, SR_MAX_PATH);
@@ -296,7 +284,7 @@ static void debug_ripthread(RIP_MANAGER_INFO *rmi) {
     debug_printf("bitrate = %d\n", rmi->bitrate);
     debug_printf("meta_interval = %d\n", rmi->meta_interval);
     debug_printf("filename = %s\n", rmi->filename);
-    debug_printf("filesize = %d\n", rmi->filesize);
+    debug_printf("filesize = %" PRIu64 "\n", rmi->filesize);
     debug_printf("status = %d\n", rmi->status);
     debug_printf("track_count = %d\n", rmi->track_count);
 }
@@ -321,7 +309,7 @@ static gpointer ripthread(gpointer thread_arg) {
     debug_printf("Ripthread did initialization\n");
     started_signal(rmi);
 
-    while (TRUE) {
+    while (true) {
         debug_printf("Gonna ripstream_rip\n");
         ret = ripstream_rip(rmi);
         filelib_poll(rmi);
@@ -334,11 +322,7 @@ static gpointer ripthread(gpointer thread_arg) {
             /* GCS Aug 23, 2003: bytes_ripped can still overflow */
             close_stream_input(rmi);
             destroy_subsystems(rmi);
-            // post_error (rmi, SR_ERROR_MAX_BYTES_RIPPED);
             break;
-        } else if (ret == SR_SUCCESS_BUFFERING) {
-            post_status(rmi, RM_STATUS_BUFFERING);
-            /* Fall through */
         } else if (ret == SR_ERROR_CANT_DECODE_MP3) {
             post_error(rmi, ret);
             continue;
@@ -389,9 +373,6 @@ DONE:
 void destroy_subsystems(RIP_MANAGER_INFO *rmi) {
     close_stream_input(rmi);
     ripstream_clear(rmi);
-    /* GCS Feb 17,2008.  The socklib_cleanup() is done at program
-       shutdown, not rip_manager shutdown. */
-    // socklib_cleanup();
     filelib_shutdown(rmi);
 }
 
@@ -421,13 +402,12 @@ static error_code start_ripping(RIP_MANAGER_INFO *rmi) {
         rmi->http_info.meta_interval =
             stream_info.have_icy_metadata ? DEFAULT_META_INTERVAL : NO_META_INTERVAL;
         rmi->http_info.have_icy_name = stream_info.station_name[0] != '\0';
-        strncpy(rmi->http_info.icy_name, stream_info.station_name,
-                sizeof(rmi->http_info.icy_name) - 1);
-        strncpy(rmi->http_info.icy_genre, stream_info.station_genre,
-                sizeof(rmi->http_info.icy_genre) - 1);
-        strncpy(rmi->http_info.icy_url, stream_info.station_url,
-                sizeof(rmi->http_info.icy_url) - 1);
-        strncpy(rmi->http_info.server, stream_info.server, sizeof(rmi->http_info.server) - 1);
+        g_strlcpy(rmi->http_info.icy_name, stream_info.station_name,
+                  sizeof(rmi->http_info.icy_name));
+        g_strlcpy(rmi->http_info.icy_genre, stream_info.station_genre,
+                  sizeof(rmi->http_info.icy_genre));
+        g_strlcpy(rmi->http_info.icy_url, stream_info.station_url, sizeof(rmi->http_info.icy_url));
+        g_strlcpy(rmi->http_info.server, stream_info.server, sizeof(rmi->http_info.server));
         rmi->http_info.icy_bitrate = stream_info.bitrate;
         rmi->http_info.icy_code = 200;
     } else {
@@ -458,24 +438,23 @@ static error_code start_ripping(RIP_MANAGER_INFO *rmi) {
     rmi->http_bitrate = rmi->http_info.icy_bitrate;
     rmi->detected_bitrate = -1;
     rmi->bitrate = -1;
-    strcpy(rmi->streamname, rmi->http_info.icy_name);
-    strcpy(rmi->server_name, rmi->http_info.server);
+    g_strlcpy(rmi->streamname, rmi->http_info.icy_name, sizeof(rmi->streamname));
+    g_strlcpy(rmi->server_name, rmi->http_info.server, sizeof(rmi->server_name));
 
     /* Initialize file writing code. */
-    ret = filelib_init(rmi, GET_INDIVIDUAL_TRACKS(rmi->prefs->flags),
-                       GET_COUNT_FILES(rmi->prefs->flags), rmi->prefs->count_start,
-                       GET_KEEP_INCOMPLETE(rmi->prefs->flags),
-                       GET_SINGLE_FILE_OUTPUT(rmi->prefs->flags), rmi->http_info.content_type,
-                       rmi->prefs->output_directory, rmi->prefs->output_pattern,
-                       rmi->prefs->showfile_pattern, GET_SEPARATE_DIRS(rmi->prefs->flags),
-                       GET_DATE_STAMP(rmi->prefs->flags), rmi->http_info.icy_name);
+    ret = filelib_init(
+        rmi, GET_INDIVIDUAL_TRACKS(rmi->prefs->flags), GET_COUNT_FILES(rmi->prefs->flags),
+        rmi->prefs->count_start, GET_KEEP_INCOMPLETE(rmi->prefs->flags),
+        GET_SINGLE_FILE_OUTPUT(rmi->prefs->flags), rmi->http_info.content_type,
+        rmi->prefs->output_directory, rmi->prefs->output_pattern, rmi->prefs->showfile_pattern,
+        GET_SEPARATE_DIRS(rmi->prefs->flags), rmi->http_info.icy_name);
     if (ret != SR_SUCCESS) {
         debug_printf("filelib_init() returned error\n");
         goto RETURN_ERR;
     }
 
     /* Allocate buffers for ripstream */
-    strcpy(rmi->no_meta_name, rmi->http_info.icy_name);
+    g_strlcpy(rmi->no_meta_name, rmi->http_info.icy_name, sizeof(rmi->no_meta_name));
     rmi->getbuffer = 0;
     ripstream_clear(rmi);
     ret = ripstream_init(rmi);
@@ -499,11 +478,6 @@ static void close_stream_input(RIP_MANAGER_INFO *rmi) {
     } else if (!rmi->stream_sock.closed) {
         socklib_close(&rmi->stream_sock);
     }
-}
-
-/* Returns the content type of the stream */
-int rip_manager_get_content_type(RIP_MANAGER_INFO *rmi) {
-    return rmi->http_info.content_type;
 }
 
 enum OverwriteOpt string_to_overwrite_opt(char *str) {

@@ -20,8 +20,6 @@
 #include <glib.h>
 #include "srtypes.h"
 
-#define DEFAULT_SKINFILE "srskin.bmp"
-
 /* Prototypes */
 int prefs_load(void);
 void prefs_save(void);

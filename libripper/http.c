@@ -26,7 +26,6 @@
  * Function prototypes
  *****************************************************************************/
 static char *make_auth_header(const char *header_name, const char *username, const char *password);
-static char *b64enc(const char *buf, int size);
 static error_code http_get_pls(RIP_MANAGER_INFO *rmi, HSOCKET *sock, SR_HTTP_HEADER *info);
 static error_code http_get_m3u(RIP_MANAGER_INFO *rmi, HSOCKET *sock, SR_HTTP_HEADER *info);
 static error_code http_get_sc_header(RIP_MANAGER_INFO *rmi, const char *url, HSOCKET *sock,
@@ -57,14 +56,10 @@ error_code http_sc_connect(RIP_MANAGER_INFO *rmi, HSOCKET *sock, const char *url
             return ret;
         }
 
-        debug_printf("http_sc_connect(): calling socklib_init\n");
-        if ((ret = socklib_init()) != SR_SUCCESS)
-            return ret;
-
         debug_printf("http_sc_connect(): calling socklib_open"
                      " host=%s, port=%d\n",
                      url_info.host, url_info.port);
-        ret = socklib_open(sock, url_info.host, url_info.port, rmi->prefs->timeout);
+        ret = socklib_open(sock, url_info.host, url_info.port);
         if (ret != SR_SUCCESS) {
             return ret;
         }
@@ -76,8 +71,8 @@ error_code http_sc_connect(RIP_MANAGER_INFO *rmi, HSOCKET *sock, const char *url
         }
 
         debug_printf("http_sc_connect(): calling socklib_sendall\n");
-        ret = socklib_sendall(sock, headbuf, strlen(headbuf));
-        if (ret < 0) {
+        ret = socklib_sendall(sock, headbuf, strlen(headbuf), NULL);
+        if (ret != SR_SUCCESS) {
             return ret;
         }
 
@@ -126,7 +121,7 @@ static void unescape_pct_encoding(char *s) {
  */
 static error_code http_parse_url(const char *url, URLINFO *urlinfo) {
     int ret;
-    char *s;
+    const char *s;
 
     debug_printf("http_parse_url: %s\n", url);
 
@@ -159,8 +154,7 @@ static error_code http_parse_url(const char *url, URLINFO *urlinfo) {
 
     /* first check if there's an explicit host port specified */
     debug_printf("Branch 1 (%s)\n", url);
-    ret = sscanf(url, "%511[^:]:%hu/%252s", urlinfo->host, (short unsigned int *)&urlinfo->port,
-                 urlinfo->path + 1);
+    ret = sscanf(url, "%511[^:]:%hu/%252s", urlinfo->host, &urlinfo->port, urlinfo->path + 1);
     debug_printf("sscanf returned %d\n", ret);
     if (ret >= 2) {
         if (urlinfo->port < 1)
@@ -208,7 +202,7 @@ error_code http_construct_sc_request(const char *url, char *buffer, char *userag
     if (ui.username[0] && ui.password[0]) {
         char *authbuf = make_auth_header("Authorization", ui.username, ui.password);
         strcat(buffer, authbuf);
-        free(authbuf);
+        g_free(authbuf);
     }
 
     strcat(buffer, "\r\n");
@@ -221,14 +215,12 @@ error_code http_construct_sc_request(const char *url, char *buffer, char *userag
 // Make the 'Authorization: Basic xxxxxx\r\n' or 'Proxy-Authorization...'
 // headers for the HTTP request.
 static char *make_auth_header(const char *header_name, const char *username, const char *password) {
-    char *authbuf =
-        malloc(strlen(header_name) + strlen(username) + strlen(password) + MAX_URI_STRING);
-    char *auth64;
-    sprintf(authbuf, "%s:%s", username, password);
-    auth64 = b64enc(authbuf, strlen(authbuf));
-    sprintf(authbuf, "%s: Basic %s\r\n", header_name, auth64);
-    free(auth64);
-    return authbuf;
+    gchar *credentials = g_strdup_printf("%s:%s", username, password);
+    gchar *auth64 = g_base64_encode((const guchar *)credentials, strlen(credentials));
+    char *header = g_strdup_printf("%s: Basic %s\r\n", header_name, auth64);
+    g_free(auth64);
+    g_free(credentials);
+    return header;
 }
 
 // Here we pretend we're IE 5, hehe
@@ -272,7 +264,7 @@ error_code http_parse_sc_header(const char *url, char *header, SR_HTTP_HEADER *i
     char stempbr[MAX_ICY_STRING];
     URLINFO url_info;
     int url_path_len;
-    int content_type_by_url;
+    enum ContentType content_type_by_url;
 
     if (!header || !info)
         return SR_ERROR_INVALID_PARAM;
@@ -473,18 +465,19 @@ Length1=-1
 Version=2
 */
 static error_code http_get_pls(RIP_MANAGER_INFO *rmi, HSOCKET *sock, SR_HTTP_HEADER *info) {
-    int s, bytes;
+    int s;
+    size_t bytes;
     error_code rc;
     char buf[MAX_PLS_LEN];
     char location_buf[MAX_PLS_LEN];
     char title_buf[MAX_PLS_LEN];
 
     debug_printf("Reading pls\n");
-    bytes = socklib_recvall(rmi, sock, buf, MAX_PLS_LEN, rmi->prefs->timeout);
-    if (bytes < SR_SUCCESS)
-        return bytes;
+    rc = socklib_recvall(rmi, sock, buf, MAX_PLS_LEN, rmi->prefs->timeout, &bytes);
+    if (rc != SR_SUCCESS)
+        return rc;
     if (bytes == 0 || bytes == MAX_PLS_LEN) {
-        debug_printf("Failed in getting PLS (%d bytes)\n", bytes);
+        debug_printf("Failed in getting PLS (%zu bytes)\n", bytes);
         return SR_ERROR_CANT_PARSE_PLS;
     }
     buf[bytes] = 0;
@@ -535,7 +528,6 @@ static error_code http_get_pls(RIP_MANAGER_INFO *rmi, HSOCKET *sock, SR_HTTP_HEA
     }
 
     debug_printf("info->http_location = %s\n", info->http_location);
-    // sr_strncpy (info->http_location, location_buf, MAX_HOST_LEN);
 
     return rc;
 }
@@ -546,16 +538,17 @@ static error_code http_get_pls(RIP_MANAGER_INFO *rmi, HSOCKET *sock, SR_HTTP_HEA
 mp3/3rd Bass/3rd bass - Al z A-B-Cee z.mp3
 */
 static error_code http_get_m3u(RIP_MANAGER_INFO *rmi, HSOCKET *sock, SR_HTTP_HEADER *info) {
-    int bytes;
+    size_t bytes;
+    error_code rc;
     char buf[MAX_M3U_LEN];
     char *p;
 
     debug_printf("Reading m3u\n");
-    bytes = socklib_recvall(rmi, sock, buf, MAX_M3U_LEN, rmi->prefs->timeout);
-    if (bytes < SR_SUCCESS)
-        return bytes;
+    rc = socklib_recvall(rmi, sock, buf, MAX_M3U_LEN, rmi->prefs->timeout, &bytes);
+    if (rc != SR_SUCCESS)
+        return rc;
     if (bytes == 0 || bytes == MAX_M3U_LEN) {
-        debug_printf("Failed in getting M3U (%d bytes)\n", bytes);
+        debug_printf("Failed in getting M3U (%zu bytes)\n", bytes);
         return SR_ERROR_CANT_PARSE_M3U;
     }
     buf[bytes] = 0;
@@ -613,82 +606,4 @@ static error_code http_get_sc_header(RIP_MANAGER_INFO *rmi, const char *url, HSO
     }
 
     return SR_SUCCESS;
-}
-
-/*
- * Copyright (c) 2000-2001 Virtual Unlimited B.V.
- *
- * Author: Bob Deblier <bob@virtualunlimited.com>
- *
- * This library is free software; you can redistribute it and/or
- * modify it under the terms of the GNU Lesser General Public
- * License as published by the Free Software Foundation; either
- * version 2.1 of the License, or (at your option) any later version.
- *
- * This library is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * Lesser General Public License for more details.
- *
- * You should have received a copy of the GNU Lesser General Public
- * License along with this library; if not, write to the Free Software
- * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
- *
- */
-/* thanks bob ;) */
-#define CHARS_PER_LINE 72
-static char *b64enc(const char *inbuf, int size) {
-    /* encode 72 characters per line */
-    static const char *to_b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-    int div = size / 3;
-    int rem = size % 3;
-    int chars = div * 4 + rem + 1;
-    int newlines = (chars + CHARS_PER_LINE - 1) / CHARS_PER_LINE;
-
-    const char *data = inbuf;
-    char *string = (char *)malloc(chars + newlines + 1 + 100);
-
-    if (string) {
-        register char *buf = string;
-
-        chars = 0;
-
-        /*@+charindex@*/
-        while (div > 0) {
-            buf[0] = to_b64[(data[0] >> 2) & 0x3f];
-            buf[1] = to_b64[((data[0] << 4) & 0x30) + ((data[1] >> 4) & 0xf)];
-            buf[2] = to_b64[((data[1] << 2) & 0x3c) + ((data[2] >> 6) & 0x3)];
-            buf[3] = to_b64[data[2] & 0x3f];
-            data += 3;
-            buf += 4;
-            div--;
-            chars += 4;
-            if (chars == CHARS_PER_LINE) {
-                chars = 0;
-                *(buf++) = '\n';
-            }
-        }
-        switch (rem) {
-        case 2:
-            buf[0] = to_b64[(data[0] >> 2) & 0x3f];
-            buf[1] = to_b64[((data[0] << 4) & 0x30) + ((data[1] >> 4) & 0xf)];
-            buf[2] = to_b64[(data[1] << 2) & 0x3c];
-            buf[3] = '=';
-            buf += 4;
-            chars += 4;
-            break;
-        case 1:
-            buf[0] = to_b64[(data[0] >> 2) & 0x3f];
-            buf[1] = to_b64[(data[0] << 4) & 0x30];
-            buf[2] = '=';
-            buf[3] = '=';
-            buf += 4;
-            chars += 4;
-            break;
-        }
-        /* *(buf++) = '\n'; This would result in a buffer overrun */
-        *buf = '\0';
-    }
-    return string;
 }

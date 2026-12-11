@@ -1,5 +1,4 @@
-Testing
-=======
+# Testing
 
 The build requires a C compiler, make, pkg-config, GLib development headers
 (GLib 2.52 or later), and FFmpeg development headers for libavformat,
@@ -27,7 +26,7 @@ Run the non-container tests from the project root:
     make test
 
 The streaming smoke test checks cue and tag metadata but does not detect
-every streamripper error, so a pass does not establish that track splitting
+every streamripper2 error, so a pass does not establish that track splitting
 completed successfully.
 
 Run line, function and branch coverage with GCC/gcov, lcov and genhtml:
@@ -54,5 +53,5 @@ Run the separate container end-to-end suite with:
 This requires Podman with working container networking, plus access to the
 Ubuntu base image and its package repositories during the image build. It
 starts a controlled ICY server with silence detection and a real Icecast
-server without it, checks streamripper errors and recorded metadata, and
+server without it, checks streamripper2 errors and recorded metadata, and
 removes its containers and image afterward.

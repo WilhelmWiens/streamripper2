@@ -35,7 +35,7 @@ def main():
                 cwd=temp, env=env, capture_output=True, text=True, timeout=30,
             )
             if result.returncode:
-                raise AssertionError(f"streamripper failed: {result.stderr}")
+                raise AssertionError(f"streamripper2 failed: {result.stderr}")
             tracks = sorted(pathlib.Path(temp).rglob("*.mp3"))
             if not tracks:
                 raise AssertionError(f"No MP3 output: {result.stdout} {result.stderr}")

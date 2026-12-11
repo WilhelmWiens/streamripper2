@@ -2,6 +2,7 @@ import base64
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -126,8 +127,8 @@ def client_args(executable, url, output, duration):
 
 
 def check_client(result):
-    if result.returncode or "error -" in result.stderr:
-        raise AssertionError(f"streamripper failed: {result.returncode}\n{result.stderr}")
+    if result.returncode or re.search(r"^error \d+ \[", result.stderr, re.M):
+        raise AssertionError(f"streamripper2 failed: {result.returncode}\n{result.stderr}")
 
 
 def controlled_test(image, executable, output):
@@ -155,7 +156,7 @@ def controlled_test(image, executable, output):
 def icecast_test(image, executable, output):
     container, port = start_container(
         image, "su", "-s", "/bin/sh", "icecast2", "-c",
-        "icecast2 -c /etc/icecast2/streamripper-test.xml",
+        "icecast2 -c /etc/icecast2/streamripper2-test.xml",
     )
     source = None
     client = None
@@ -196,7 +197,7 @@ def icecast_test(image, executable, output):
 
 def main():
     executable = str(pathlib.Path(sys.argv[1]).resolve())
-    image = f"localhost/streamripper-e2e:{os.getpid()}"
+    image = f"localhost/streamripper2-e2e:{os.getpid()}"
     if subprocess.run(["podman", "image", "exists", image], check=False).returncode == 0:
         raise RuntimeError(f"Refusing to overwrite existing image {image}")
     try:

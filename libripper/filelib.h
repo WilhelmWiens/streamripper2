@@ -22,24 +22,21 @@
 
 #define SR_MIN_FILENAME 54    /* For files in incomplete */
 #define SR_MIN_COMPLETEDIR 10 /* For dir with radio station name */
-#define SR_DATE_LEN 11
-#define SR_MIN_COMPLETE_W_DATE (SR_MIN_COMPLETEDIR + SR_DATE_LEN)
 /* Directory lengths, including trailing slash */
 #define SR_MAX_INCOMPLETE (SR_MAX_PATH - SR_MIN_FILENAME)
 #define SR_MAX_COMPLETE (SR_MAX_INCOMPLETE - strlen("incomplete/"))
 #define SR_MAX_BASE (SR_MAX_COMPLETE - SR_MIN_COMPLETEDIR - strlen("/"))
-#define SR_MAX_BASE_W_DATE (SR_MAX_BASE - SR_MIN_COMPLETE_W_DATE)
 
-error_code filelib_init(RIP_MANAGER_INFO *rmi, BOOL do_individual_tracks, BOOL do_count,
-                        int count_start, BOOL keep_incomplete, BOOL do_show_file, int content_type,
-                        char *output_directory, char *output_pattern, char *showfile_pattern,
-                        int get_separate_dirs, int get_date_stamp, char *icy_name);
+error_code filelib_init(RIP_MANAGER_INFO *rmi, bool do_individual_tracks, bool do_count,
+                        int count_start, bool keep_incomplete, bool do_show_file,
+                        enum ContentType content_type, char *output_directory, char *output_pattern,
+                        char *showfile_pattern, int get_separate_dirs, char *icy_name);
 error_code filelib_start(RIP_MANAGER_INFO *rmi, TRACK_INFO *ti);
-error_code filelib_write_track(RIP_MANAGER_INFO *rmi, char *buf, u_long size);
-error_code filelib_write_show(RIP_MANAGER_INFO *rmi, char *buf, u_long size);
+error_code filelib_write_track(RIP_MANAGER_INFO *rmi, char *buf, size_t size);
+error_code filelib_write_show(RIP_MANAGER_INFO *rmi, char *buf, size_t size);
 error_code filelib_write_cue(RIP_MANAGER_INFO *rmi, TRACK_INFO *ti, int secs);
 error_code filelib_end(RIP_MANAGER_INFO *rmi, TRACK_INFO *ti, enum OverwriteOpt overwrite,
-                       BOOL truncate_dup, char *fullpath);
+                       bool truncate_dup, char *fullpath);
 void filelib_poll(RIP_MANAGER_INFO *rmi);
 void filelib_shutdown(RIP_MANAGER_INFO *rmi);
 

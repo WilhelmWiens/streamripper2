@@ -1,3 +1,13 @@
+New for streamripper2
+------------------------------------
+* Rename and modernize the project as Streamripper2
+* Replace the legacy build and audio dependencies with Make, GLib, and FFmpeg
+* Add MP3, AAC, and Ogg Vorbis recording support
+* Add optional recording-fingerprint matching and incomplete-file cleanup
+* Improve metadata parsing and HTTP/relay handling
+* Add unit, streaming, and end-to-end tests
+* Add Debian and RPM packaging support
+
 New for 1.64.6.2
 ------------------------------------
 * Fix error -9 [SR_ERROR_PARSE_FAILURE] for URLs containing colons

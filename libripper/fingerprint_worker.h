@@ -1,14 +1,16 @@
 #ifndef FINGERPRINT_WORKER_H
 #define FINGERPRINT_WORKER_H
 
+#include <stdbool.h>
+
 #include "errors.h"
 
 typedef struct FingerprintWorker FingerprintWorker;
 
 typedef struct FingerprintResult {
     char *path;
-    gboolean duplicate;
-    gboolean error;
+    bool duplicate;
+    bool error;
 } FingerprintResult;
 
 FingerprintWorker *fingerprint_worker_new(const char *root, const char *incomplete,

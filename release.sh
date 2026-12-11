@@ -30,23 +30,25 @@ require_command objdump
 require_command paste
 
 mkdir -p "$OUTPUT"
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/streamripper-release.XXXXXX")
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/streamripper2-release.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT HUP INT TERM
 
-make -C "$ROOT" -j"$JOBS" BUILD="$WORK/build" PROGRAM="$WORK/streamripper" \
+make -C "$ROOT" -j"$JOBS" BUILD="$WORK/build" PROGRAM="$WORK/streamripper2" \
 	PREFIX=/usr DESTDIR="$WORK/deb" install
 
 DEB_ROOT="$WORK/deb"
-install -D -m 0644 "$ROOT/COPYING" \
-	"$DEB_ROOT/usr/share/doc/streamripper/copyright"
-install -D -m 0644 "$ROOT/README" \
-	"$DEB_ROOT/usr/share/doc/streamripper/README"
-install -D -m 0644 "$ROOT/CHANGES" \
-	"$DEB_ROOT/usr/share/doc/streamripper/CHANGES"
+install -D -m 0644 "$ROOT/LICENSE" \
+	"$DEB_ROOT/usr/share/doc/streamripper2/copyright"
+install -D -m 0644 "$ROOT/README.md" \
+	"$DEB_ROOT/usr/share/doc/streamripper2/README.md"
+install -D -m 0644 "$ROOT/sbom.cdx.json" \
+	"$DEB_ROOT/usr/share/doc/streamripper2/sbom.cdx.json"
+install -D -m 0644 "$ROOT/CHANGES.md" \
+	"$DEB_ROOT/usr/share/doc/streamripper2/CHANGES.md"
 mkdir -p "$DEB_ROOT/DEBIAN"
 ARCH=$(dpkg --print-architecture)
 DEB_DEPENDS=$(
-	objdump -p "$WORK/streamripper" |
+	objdump -p "$WORK/streamripper2" |
 	awk '$1 == "NEEDED" { print $2 }' |
 	while IFS= read -r soname; do
 		case "$soname" in
@@ -66,7 +68,7 @@ case "$DEB_DEPENDS" in
 		;;
 esac
 cat >"$DEB_ROOT/DEBIAN/control" <<EOF
-Package: streamripper
+Package: streamripper2
 Version: $VERSION
 Section: sound
 Priority: optional
@@ -74,15 +76,15 @@ Architecture: $ARCH
 Depends: $DEB_DEPENDS
 Maintainer: Streamripper contributors
 Description: Record Shoutcast and Icecast streams
- Streamripper records streams in their native format and can split tracks
+ Streamripper2 records streams in their native format and can split tracks
  using stream metadata and silence detection.
 EOF
 dpkg-deb --build --root-owner-group "$DEB_ROOT" \
-	"$OUTPUT/streamripper_${VERSION}_${ARCH}.deb"
+	"$OUTPUT/streamripper2_${VERSION}_${ARCH}.deb"
 
-TARBALL="$WORK/streamripper-$VERSION.tar.gz"
+TARBALL="$WORK/streamripper2-$VERSION.tar.gz"
 tar -czf "$TARBALL" \
-	--transform "s,^,streamripper-$VERSION/," \
+	--transform "s,^,streamripper2-$VERSION/," \
 	--exclude='./build' \
 	--exclude='./tests/fixtures' \
 	--exclude='./tests/__pycache__' \
@@ -91,12 +93,12 @@ tar -czf "$TARBALL" \
 	--exclude='./tests/ffmpeg_stream_test' \
 	--exclude='./tests/fingerprint_test' \
 	-C "$ROOT" \
-	.clang-format .gitignore CHANGES COPYING Makefile README THANKS \
-	parse_rules.txt release.sh streamripper.1 console libripper tests packaging
+	.clang-format .gitignore CHANGES.md LICENSE Makefile README.md THANKS.md sbom.cdx.json \
+	parse_rules.txt release.sh streamripper2.1 console libripper tests packaging
 
-RPM_SPEC="$WORK/streamripper.spec"
+RPM_SPEC="$WORK/streamripper2.spec"
 sed "s/^Version:.*/Version:        $VERSION/" \
-	"$ROOT/packaging/streamripper.spec" >"$RPM_SPEC"
+	"$ROOT/packaging/streamripper2.spec" >"$RPM_SPEC"
 RPM_TOP="$WORK/rpm"
 mkdir -p "$RPM_TOP"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
 cp "$TARBALL" "$RPM_TOP/SOURCES/"

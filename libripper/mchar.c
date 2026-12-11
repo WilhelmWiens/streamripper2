@@ -36,37 +36,19 @@
 #include "mchar.h"
 
 /*****************************************************************************
- * Public functions
- *****************************************************************************/
-char *left_str(char *str, int len);
-char *subnstr_until(const char *str, char *until, char *newstr, int maxlen);
-char *format_byte_size(char *str, long size);
-void trim(char *str);
-
-/*****************************************************************************
  * These functions are NOT mchar related
  *****************************************************************************/
 char *subnstr_until(const char *str, char *until, char *newstr, int maxlen) {
     const char *p = str;
     int len = 0;
 
-    for (len = 0; strncmp(p, until, strlen(until)) != 0 && len < maxlen - 1; p++) {
+    for (len = 0; *p && strncmp(p, until, strlen(until)) != 0 && len < maxlen - 1; p++) {
         newstr[len] = *p;
         len++;
     }
     newstr[len] = '\0';
 
     return newstr;
-}
-
-char *left_str(char *str, int len) {
-    int slen = strlen(str);
-
-    if (slen <= len)
-        return str;
-
-    str[len] = '\0';
-    return str;
 }
 
 char *format_byte_size(char *str, long size) {

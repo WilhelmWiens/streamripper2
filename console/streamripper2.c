@@ -1,12 +1,9 @@
-/* streamripper.c
- * This little app should be seen as a demo for how to use the stremripper lib.
- * The only file you need from the /lib dir is rip_mananger.h, and perhapes
- * util.h (for stuff like formating the number of bytes).
+/* streamripper2.c
+ * Command line front end for libripper.
  *
- * the two functions of interest are main() for how to call rip_mananger_start
- * and rip_callback, which is a how you find out whats going on with the rip.
- * the rest of this file is really just boring command line parsing code.
- * and a signal handler for when the user hits CTRL+C
+ * main() shows how to call rip_manager_start() and rip_callback() how to
+ * find out what is going on with the rip. The rest of this file is command
+ * line parsing and a signal handler for CTRL+C.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -26,10 +23,10 @@
 #include <unistd.h>
 
 #include <signal.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <math.h>
 #include <time.h>
 #include <getopt.h>
 #include <errno.h>
@@ -48,7 +45,7 @@ static void print_usage(FILE *stream);
 static void print_status(RIP_MANAGER_INFO *rmi);
 static void catch_sig(int code);
 static void parse_arguments(STREAM_PREFS *prefs, int argc, char **argv);
-static void rip_callback(RIP_MANAGER_INFO *rmi, int message, void *data);
+static void rip_callback(RIP_MANAGER_INFO *rmi, enum RipMessage message, void *data);
 static void verify_splitpoint_rules(STREAM_PREFS *prefs);
 static void print_to_console(char *fmt, ...);
 
@@ -56,19 +53,16 @@ static void print_to_console(char *fmt, ...);
  * Private variables
  *****************************************************************************/
 static char m_buffer_chars[] = {'\\', '|', '/', '-', '*'}; /* for formating */
-// static RIP_MANAGER_INFO 	m_curinfo; /* from the rip_manager callback */
-static BOOL m_started = FALSE;
-static BOOL m_alldone = FALSE;
-static BOOL m_got_sig = FALSE;
-static BOOL m_dont_print = FALSE;
-static BOOL m_print_stderr = FALSE;
-time_t m_stop_time = 0;
+static bool m_started = false;
+static bool m_alldone = false;
+static bool m_got_sig = false;
+static bool m_dont_print = false;
+static bool m_print_stderr = false;
+static time_t m_stop_time = 0;
 
 /* main()
  * parse the aguments, tell the rip_mananger to start, we get in rip
- * status from our rip_callback function. m_opt was set from parse args
- * and contains all the various things one can do with the rip_mananger
- * like auto-reconnects, output dir's stuff like that.
+ * status from our rip_callback function.
  *
  * Notice the crappy while loop, this is because the streamripper lib
  * is asyncrouns (spelling?) only. It probably should have a blocking
@@ -89,8 +83,6 @@ int main(int argc, char *argv[]) {
     parse_arguments(&prefs, argc, argv);
 
     print_to_console("Connecting...\n");
-
-    rip_manager_init();
 
     /* Launch the ripping thread */
     if ((ret = rip_manager_start(&rmi, &prefs, rip_callback)) != SR_SUCCESS) {
@@ -116,16 +108,16 @@ int main(int argc, char *argv[]) {
 
     rip_manager_stop(rmi);
     free(rmi);
-    rip_manager_cleanup();
 
     return 0;
 }
 
 void catch_sig(int code) {
+    (void)code;
     print_to_console("\n");
     if (!m_started)
         exit(2);
-    m_got_sig = TRUE;
+    m_got_sig = true;
 }
 
 /* In 1.63 I have changed two things: sending output to stdout
@@ -159,7 +151,7 @@ void print_status(RIP_MANAGER_INFO *rmi) {
     char status_str[128];
     char filesize_str[64];
     static int buffering_tick = 0;
-    BOOL static printed_fullinfo = FALSE;
+    static bool printed_fullinfo = false;
 
     if (m_dont_print)
         return;
@@ -190,6 +182,8 @@ void print_status(RIP_MANAGER_INFO *rmi) {
             strcpy(status_str, "re-connecting..");
             print_to_console("[%14s]\r", status_str);
             break;
+        case RM_STATUS_NONE:
+            break;
         }
     }
     if (!printed_fullinfo) {
@@ -202,7 +196,7 @@ void print_status(RIP_MANAGER_INFO *rmi) {
         if (rmi->meta_interval != NO_META_INTERVAL) {
             print_to_console("meta interval: %d\n", rmi->meta_interval);
         }
-        printed_fullinfo = TRUE;
+        printed_fullinfo = true;
     }
 }
 
@@ -214,7 +208,7 @@ void print_status(RIP_MANAGER_INFO *rmi) {
  * for the most part this function just checks what kind of message we got
  * and prints out stuff to the screen.
  */
-void rip_callback(RIP_MANAGER_INFO *rmi, int message, void *data) {
+void rip_callback(RIP_MANAGER_INFO *rmi, enum RipMessage message, void *data) {
     ERROR_INFO *err;
     switch (message) {
     case RM_UPDATE:
@@ -223,20 +217,22 @@ void rip_callback(RIP_MANAGER_INFO *rmi, int message, void *data) {
     case RM_ERROR:
         err = (ERROR_INFO *)data;
         fprintf(stderr, "\nerror %d [%s]\n", err->error_code, err->error_str);
-        m_alldone = TRUE;
+        m_alldone = true;
         break;
     case RM_DONE:
         print_to_console("bye..\n");
-        m_alldone = TRUE;
+        m_alldone = true;
         break;
     case RM_NEW_TRACK:
         print_to_console("\n");
         break;
     case RM_STARTED:
-        m_started = TRUE;
+        m_started = true;
         break;
     case RM_TRACK_DUPLICATE:
         print_to_console("\nDuplicate recording skipped: %s\n", (char *)data);
+        break;
+    case RM_TRACK_DONE:
         break;
     }
 }
@@ -244,7 +240,7 @@ void rip_callback(RIP_MANAGER_INFO *rmi, int message, void *data) {
 /* Usage should be printed to stdout when it is not an error
    http://www.gnu.org/prep/standards/standards.html */
 static void print_usage(FILE *stream) {
-    fprintf(stream, "Usage: streamripper URL [OPTIONS]\n");
+    fprintf(stream, "Usage: streamripper2 URL [OPTIONS]\n");
     fprintf(stream, "Opts: -h             - Print this listing\n");
     fprintf(stream, "      -v             - Print version info and quit\n");
     fprintf(stream, "      -a [file]      - Rip to single file, default name is timestamped\n");
@@ -273,19 +269,20 @@ static void print_usage(FILE *stream) {
     fprintf(stream, "      --with-id3v1                 - Add ID3V1 tags to output file\n");
     fprintf(stream, "      --without-id3v2              - Don't add ID3V2 tags to output file\n");
     fprintf(stream, "Splitpoint opts (mp3 only):\n");
-    fprintf(stream, "      --xs-none                    - Don't search for silence\n");
-    fprintf(stream, "      --xs-offset=num              - Shift relative to metadata (msec)\n");
-    fprintf(stream, "      --xs-padding=num:num         - Add extra to prev:next track (msec)\n");
+    fprintf(stream, "      --xs_none                    - Don't search for silence\n");
+    fprintf(stream, "      --xs_offset=num              - Shift relative to metadata (msec)\n");
+    fprintf(stream, "      --xs_padding=num:num         - Add extra to prev:next track (msec)\n");
     fprintf(stream,
-            "      --xs-search-window=num:num   - Search window relative to metadata (msec)\n");
-    fprintf(stream, "      --xs-silence-length=num      - Expected length of silence (msec)\n");
-    fprintf(stream, "      --xs-min-volume=num          - Maximum silence volume (0-100)\n");
+            "      --xs_search_window=num:num   - Search window relative to metadata (msec)\n");
+    fprintf(stream, "      --xs_silence_length=num      - Expected length of silence (msec)\n");
+    fprintf(stream, "      --xs_min_volume=num          - Maximum silence volume (0-100)\n");
     fprintf(stream,
             "      --xs2                        - Use new algorithm for silence detection\n");
+    fprintf(stream, "The xs options can also be written with '-' instead of '_'.\n");
 }
 
 /* Short options; the ones taking an optional argument are marked "::" */
-static const char short_options[] = "a::Acd:D:fhik:l:m:M:o:Pq::stTu:vw:c";
+static const char short_options[] = "a::Acd:D:fhik:l:m:M:o:Pq::stTu:vw:";
 
 /* Values for options that only exist in long form */
 enum {
@@ -307,30 +304,45 @@ enum {
     LONG_WITHOUT_ID3V1
 };
 
-static const struct option long_options[] = {
+/* Canonical long options. Names containing '_' are also accepted with '-'
+   instead (see build_long_options()), so --xs_offset and --xs-offset both work. */
+static const struct option base_long_options[] = {
     {"quiet", no_argument, NULL, LONG_QUIET},
     {"stderr", no_argument, NULL, LONG_STDERR},
     {"debug", no_argument, NULL, LONG_DEBUG},
     {"cleanup-incomplete", optional_argument, NULL, LONG_CLEANUP_INCOMPLETE},
     {"version", no_argument, NULL, LONG_VERSION},
-    {"xs-none", no_argument, NULL, LONG_XS_NONE},
     {"xs_none", no_argument, NULL, LONG_XS_NONE},
     {"xs2", no_argument, NULL, LONG_XS2},
-    {"xs-min-volume", required_argument, NULL, LONG_XS_MIN_VOLUME},
     {"xs_min_volume", required_argument, NULL, LONG_XS_MIN_VOLUME},
-    {"xs-silence-length", required_argument, NULL, LONG_XS_SILENCE_LENGTH},
     {"xs_silence_length", required_argument, NULL, LONG_XS_SILENCE_LENGTH},
-    {"xs-search-window", required_argument, NULL, LONG_XS_SEARCH_WINDOW},
     {"xs_search_window", required_argument, NULL, LONG_XS_SEARCH_WINDOW},
-    {"xs-offset", required_argument, NULL, LONG_XS_OFFSET},
     {"xs_offset", required_argument, NULL, LONG_XS_OFFSET},
-    {"xs-padding", required_argument, NULL, LONG_XS_PADDING},
     {"xs_padding", required_argument, NULL, LONG_XS_PADDING},
     {"with-id3v2", no_argument, NULL, LONG_WITH_ID3V2},
     {"without-id3v2", no_argument, NULL, LONG_WITHOUT_ID3V2},
     {"with-id3v1", no_argument, NULL, LONG_WITH_ID3V1},
     {"without-id3v1", no_argument, NULL, LONG_WITHOUT_ID3V1},
     {NULL, 0, NULL, 0}};
+
+static struct option long_options[2 * G_N_ELEMENTS(base_long_options)];
+static char alias_names[G_N_ELEMENTS(base_long_options)][32];
+
+static void build_long_options(void) {
+    size_t n = 0, alias_count = 0;
+    const struct option *option;
+
+    for (option = base_long_options; option->name; option++) {
+        long_options[n++] = *option;
+        if (strchr(option->name, '_')) {
+            struct option alias = *option;
+            g_strlcpy(alias_names[alias_count], option->name, sizeof(alias_names[alias_count]));
+            g_strdelimit(alias_names[alias_count], "_", '-');
+            alias.name = alias_names[alias_count++];
+            long_options[n++] = alias;
+        }
+    }
+}
 
 /* For an option with an optional argument: use the next word if it is not
    an option, otherwise return NULL. */
@@ -349,13 +361,15 @@ static void parse_arguments(STREAM_PREFS *prefs, int argc, char **argv) {
     char **opt_argv;
     const char *arg;
 
+    build_long_options();
+
     if (argc < 2) {
         print_usage(stdout);
         exit(2);
     }
 
     // Get URL
-    strncpy(prefs->url, argv[1], MAX_URL_LEN);
+    g_strlcpy(prefs->url, argv[1], MAX_URL_LEN);
 
     // Load prefs
     prefs_load();
@@ -379,7 +393,7 @@ static void parse_arguments(STREAM_PREFS *prefs, int argc, char **argv) {
             prefs->showfile_pattern[0] = 0;
             arg = optional_arg(opt_argc, opt_argv);
             if (arg != NULL)
-                strncpy(prefs->showfile_pattern, arg, SR_MAX_PATH);
+                g_strlcpy(prefs->showfile_pattern, arg, SR_MAX_PATH);
             break;
         case 'A':
             OPT_FLAG_SET(prefs->flags, OPT_INDIVIDUAL_TRACKS, 0);
@@ -388,10 +402,10 @@ static void parse_arguments(STREAM_PREFS *prefs, int argc, char **argv) {
             OPT_FLAG_SET(prefs->flags, OPT_AUTO_RECONNECT, 0);
             break;
         case 'd':
-            strncpy(prefs->output_directory, optarg, SR_MAX_PATH);
+            g_strlcpy(prefs->output_directory, optarg, SR_MAX_PATH);
             break;
         case 'D':
-            strncpy(prefs->output_pattern, optarg, SR_MAX_PATH);
+            g_strlcpy(prefs->output_pattern, optarg, SR_MAX_PATH);
             break;
         case 'f':
             fprintf(stderr, "Error: -f dropstring option is obsolete. "
@@ -446,14 +460,14 @@ static void parse_arguments(STREAM_PREFS *prefs, int argc, char **argv) {
             OPT_FLAG_SET(prefs->flags, OPT_TRUNCATE_DUPS, 1);
             break;
         case 'u':
-            strncpy(prefs->useragent, optarg, MAX_USERAGENT_STR);
+            g_strlcpy(prefs->useragent, optarg, MAX_USERAGENT_STR);
             break;
         case 'v':
         case LONG_VERSION:
-            printf("Streamripper %s\n", SRVERSION);
+            printf("Streamripper2 %s\n", SRVERSION);
             exit(0);
         case 'w':
-            strncpy(prefs->rules_file, optarg, SR_MAX_PATH);
+            g_strlcpy(prefs->rules_file, optarg, SR_MAX_PATH);
             break;
 
         /* Logging options */
@@ -482,19 +496,19 @@ static void parse_arguments(STREAM_PREFS *prefs, int argc, char **argv) {
             break;
         }
         case LONG_STDERR:
-            m_print_stderr = TRUE;
+            m_print_stderr = true;
             break;
         case LONG_QUIET:
-            m_dont_print = TRUE;
+            m_dont_print = true;
             break;
 
         /* Splitpoint options */
         case LONG_XS_NONE:
-            prefs->sp_opt.xs = 0;
+            prefs->sp_opt.xs = XS_NONE;
             debug_printf("Disable silence detection");
             break;
         case LONG_XS2:
-            prefs->sp_opt.xs = 2;
+            prefs->sp_opt.xs = XS_V2;
             debug_printf("Setting xs2\n");
             break;
         case LONG_XS_MIN_VOLUME:

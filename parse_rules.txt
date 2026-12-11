@@ -1,14 +1,14 @@
 ##--------------------------------------------------------------------------!
 #  This is an example of a file that can be customized for parsing metadata
 #
-#   USAGE:    streamripper URL -w parse_rules.txt
+#   USAGE:    streamripper2 URL -w parse_rules.txt
 ##--------------------------------------------------------------------------!
 
 # Lines that start with '#' are comments, and blank lines are ignored.
 
 #####  CAUTION: Do not place your USER ADDED RULES at the end of the default
 #  parse_rules.txt file, because there is a [M]atch rule already there,
-#  (Artist - Title), that will prevent Streamripper from processing them.
+#  (Artist - Title), that will prevent streamripper2 from processing them.
 
 #####  PUT YOUR USER ADDED RULES HERE:
 

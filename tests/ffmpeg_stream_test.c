@@ -293,7 +293,7 @@ static void check_open_failures(const char *path) {
     FFmpegStream *stream = NULL;
     static const struct {
         enum Fault fault;
-        int expected;
+        error_code expected;
     } cases[] = {{FAULT_ALLOC_STREAM, SR_ERROR_CANT_ALLOC_MEMORY},
                  {FAULT_ALLOC_PACKET, SR_ERROR_CANT_ALLOC_MEMORY},
                  {FAULT_ALLOC_FORMAT, SR_ERROR_CANT_ALLOC_MEMORY},
@@ -301,7 +301,7 @@ static void check_open_failures(const char *path) {
                  {FAULT_FIND_STREAM, SR_ERROR_PROGRAM_ERROR}};
     static const struct {
         int error;
-        int expected;
+        error_code expected;
     } errors[] = {{AVERROR(ETIMEDOUT), SR_ERROR_TIMEOUT},
                   {AVERROR(EAGAIN), SR_ERROR_TIMEOUT},
                   {AVERROR(ECONNREFUSED), SR_ERROR_CONNECT_FAILED},
@@ -346,7 +346,7 @@ static void check_open_failures(const char *path) {
 static void check_decode_failures(const unsigned char *data, int size) {
     static const struct {
         enum Fault fault;
-        int expected;
+        error_code expected;
     } cases[] = {{FAULT_ALLOC_IO_BUFFER, SR_ERROR_CANT_ALLOC_MEMORY},
                  {FAULT_ALLOC_IO, SR_ERROR_CANT_ALLOC_MEMORY},
                  {FAULT_ALLOC_FORMAT, SR_ERROR_CANT_ALLOC_MEMORY},
@@ -359,7 +359,7 @@ static void check_decode_failures(const unsigned char *data, int size) {
                  {FAULT_RECEIVE_FRAME, SR_ERROR_DECODE_FAILURE},
                  {FAULT_ENERGY_ALLOC, SR_ERROR_CANT_ALLOC_MEMORY},
                  {FAULT_FRAMES_ALLOC, SR_ERROR_CANT_ALLOC_MEMORY}};
-    u_long before, after;
+    size_t before, after;
     size_t i;
 
     for (i = 0; i < G_N_ELEMENTS(cases); i++) {
@@ -375,12 +375,14 @@ static void check_decode_failures(const unsigned char *data, int size) {
     assert(fault == FAULT_NONE);
 }
 
-static void check_stream(const char *path, int expected_content_type, const char *magic) {
+static void check_stream(const char *path, enum ContentType expected_content_type,
+                         const char *magic) {
     FFmpegStream *stream = NULL;
     FFmpegStreamConfig config;
     FFmpegStreamInfo info;
     volatile int running = 1;
     char buffer[1024];
+    size_t received = 0;
     error_code result;
 
     memset(&config, 0, sizeof(config));
@@ -391,7 +393,8 @@ static void check_stream(const char *path, int expected_content_type, const char
     result = ffmpeg_stream_open(&stream, &config, &info);
     assert(result == SR_SUCCESS);
     assert(info.content_type == expected_content_type);
-    assert(ffmpeg_stream_read_data(stream, buffer, sizeof(buffer)) == (int)sizeof(buffer));
+    assert(ffmpeg_stream_read_data(stream, buffer, sizeof(buffer), &received) == SR_SUCCESS);
+    assert(received == sizeof(buffer));
     assert(!memcmp(buffer, magic, strlen(magic)));
     ffmpeg_stream_close(&stream);
 }
@@ -410,6 +413,7 @@ static void check_playlist_and_errors(const char *audio_path, const char *unsupp
     gchar *uri, *contents;
     gsize length;
     char buffer[1024], metadata[64];
+    size_t received = 0;
 
     assert(dir);
     assert(g_file_get_contents(audio_path, &contents, &length, NULL));
@@ -418,7 +422,7 @@ static void check_playlist_and_errors(const char *audio_path, const char *unsupp
         GString *mixed = g_string_new("<a href=\"station.m3u\">station</a>\n");
         g_string_append_len(mixed, contents, length);
         assert(g_file_set_contents(index_audio, mixed->str, mixed->len, NULL));
-        g_string_free(mixed, TRUE);
+        g_string_free(mixed, true);
     }
     g_free(contents);
     assert(g_file_set_contents(playlist, "#EXTM3U\naudio.mp3\n", -1, NULL));
@@ -431,9 +435,9 @@ static void check_playlist_and_errors(const char *audio_path, const char *unsupp
     assert(!strcmp(info.source_url, audio));
     assert(ffmpeg_stream_get_codec_parameters(stream)->codec_id == AV_CODEC_ID_MP3);
     assert(ffmpeg_stream_get_audio_stream_index(stream) >= 0);
-    assert(ffmpeg_stream_read_data(stream, buffer, 0) == 0);
-    assert(ffmpeg_stream_read_data(stream, NULL, 1) == SR_ERROR_INVALID_PARAM);
-    assert(ffmpeg_stream_read_data(stream, buffer, -1) == SR_ERROR_INVALID_PARAM);
+    assert(ffmpeg_stream_read_data(stream, buffer, 0, &received) == SR_SUCCESS && received == 0);
+    assert(ffmpeg_stream_read_data(stream, NULL, 1, NULL) == SR_ERROR_INVALID_PARAM);
+    assert(ffmpeg_stream_read_data(stream, buffer, -1, NULL) == SR_ERROR_INVALID_PARAM);
     ffmpeg_stream_close(&stream);
 
     fault = FAULT_AVIO_OPEN;
@@ -470,7 +474,8 @@ static void check_playlist_and_errors(const char *audio_path, const char *unsupp
     config.url = uri;
     assert(ffmpeg_stream_open(&stream, &config, &info) == SR_SUCCESS);
     assert(info.content_type == CONTENT_TYPE_MP3);
-    assert(ffmpeg_stream_read_data(stream, buffer, sizeof(buffer)) == sizeof(buffer));
+    assert(ffmpeg_stream_read_data(stream, buffer, sizeof(buffer), &received) == SR_SUCCESS);
+    assert(received == sizeof(buffer));
     ffmpeg_stream_close(&stream);
     g_free(uri);
 
@@ -497,7 +502,8 @@ static void check_playlist_and_errors(const char *audio_path, const char *unsupp
     open_error = AVERROR_INVALIDDATA;
     assert(ffmpeg_stream_open(&stream, &config, &info) == SR_SUCCESS);
     assert(fault == FAULT_NONE && info.content_type == CONTENT_TYPE_MP3);
-    assert(ffmpeg_stream_read_data(stream, buffer, sizeof(buffer)) == sizeof(buffer));
+    assert(ffmpeg_stream_read_data(stream, buffer, sizeof(buffer), &received) == SR_SUCCESS);
+    assert(received == sizeof(buffer));
     ffmpeg_stream_close(&stream);
     fault = FAULT_AVIO_OPEN;
     assert(ffmpeg_stream_open(&stream, &config, &info) != SR_SUCCESS);
@@ -533,7 +539,7 @@ static void check_playlist_and_errors(const char *audio_path, const char *unsupp
     assert(!stream);
     assert(ffmpeg_stream_open(NULL, &config, &info) == SR_ERROR_INVALID_PARAM);
     assert(ffmpeg_stream_read_packet(NULL, NULL) == SR_ERROR_INVALID_PARAM);
-    assert(ffmpeg_stream_read_data(NULL, buffer, sizeof(buffer)) == SR_ERROR_INVALID_PARAM);
+    assert(ffmpeg_stream_read_data(NULL, buffer, sizeof(buffer), NULL) == SR_ERROR_INVALID_PARAM);
     assert(!ffmpeg_stream_get_metadata(NULL, metadata, sizeof(metadata)));
     assert(!strcmp(ffmpeg_stream_get_format(NULL), ""));
     assert(!ffmpeg_stream_get_codec_parameters(NULL));
@@ -560,13 +566,16 @@ static void check_ogg_end_of_stream(const char *path) {
     GByteArray *output = g_byte_array_new();
     gchar *name = NULL;
     char buffer[1024];
-    int fd, result;
+    size_t received = 0;
+    error_code result;
+    int fd;
 
     config.url = path;
     config.abort_fd = -1;
     assert(ffmpeg_stream_open(&stream, &config, &info) == SR_SUCCESS);
-    while ((result = ffmpeg_stream_read_data(stream, buffer, sizeof(buffer))) > 0)
-        g_byte_array_append(output, (const guint8 *)buffer, result);
+    while ((result = ffmpeg_stream_read_data(stream, buffer, sizeof(buffer), &received)) ==
+           SR_SUCCESS)
+        g_byte_array_append(output, (const guint8 *)buffer, received);
     assert(result == SR_ERROR_RECV_FAILED && output->len > sizeof(buffer));
     ffmpeg_stream_close(&stream);
     fd = g_file_open_tmp("streamripper-ogg-XXXXXX", &name, NULL);
@@ -588,7 +597,7 @@ static void check_ogg_failures(const char *path) {
                                              FAULT_OGG_PARAMS, FAULT_OGG_HEADER};
     static const struct {
         enum Fault fault;
-        int expected;
+        error_code expected;
     } cases[] = {{FAULT_OGG_CLONE, SR_ERROR_CANT_ALLOC_MEMORY},
                  {FAULT_OGG_WRITE, SR_ERROR_CANT_WRITE_TO_FILE}};
     FFmpegStreamConfig config = {0};
@@ -608,7 +617,7 @@ static void check_ogg_failures(const char *path) {
     for (i = 0; i < G_N_ELEMENTS(cases); i++) {
         assert(ffmpeg_stream_open(&stream, &config, &info) == SR_SUCCESS);
         fault = cases[i].fault;
-        assert(ffmpeg_stream_read_data(stream, buffer, sizeof(buffer)) == cases[i].expected);
+        assert(ffmpeg_stream_read_data(stream, buffer, sizeof(buffer), NULL) == cases[i].expected);
         assert(fault == FAULT_NONE);
         ffmpeg_stream_close(&stream);
     }
@@ -639,8 +648,8 @@ int main(int argc, char **argv) {
     unsigned char *split_data;
     long split_size;
     FILE *split_file;
-    u_long before;
-    u_long after;
+    size_t before;
+    size_t after;
     error_code result;
 
     assert(argc == 7);
@@ -688,18 +697,18 @@ int main(int argc, char **argv) {
     }
     assert(result == SR_SUCCESS);
     assert(before < after);
-    assert(after + 1 < (u_long)split_size);
+    assert(after + 1 < (size_t)split_size);
     assert(split_data[after] == 0xff);
     assert((split_data[after + 1] & 0xe0) == 0xe0);
     assert(ffmpeg_find_silence((char *)split_data, split_size, 1500, 0, 0, 0, 0, 1, &before,
                                &after) == SR_SUCCESS);
     assert(before + 1 == after);
-    assert(after > (u_long)split_size / 4 && after < (u_long)split_size * 3 / 4);
+    assert(after > (size_t)split_size / 4 && after < (size_t)split_size * 3 / 4);
     assert(split_data[after] == 0xff && (split_data[after + 1] & 0xe0) == 0xe0);
     fault = FAULT_FIXED_DECODER;
     assert(ffmpeg_find_silence((char *)split_data, split_size, 500, 2000, 300, 0, 0, 1, &before,
                                &after) == SR_SUCCESS);
-    assert(fault == FAULT_NONE && before < after && after + 1 < (u_long)split_size);
+    assert(fault == FAULT_NONE && before < after && after + 1 < (size_t)split_size);
     assert(split_data[after] == 0xff && (split_data[after + 1] & 0xe0) == 0xe0);
     assert(ffmpeg_find_silence(NULL, split_size, 0, 1000, 300, 0, 0, 1, &before, &after) ==
            SR_ERROR_INVALID_PARAM);
@@ -711,17 +720,17 @@ int main(int argc, char **argv) {
                                NULL) == SR_ERROR_INVALID_PARAM);
     assert(ffmpeg_find_silence((char *)split_data, split_size, 10000, 0, 0, 0, 0, 1, &before,
                                &after) == SR_SUCCESS);
-    assert(before + 1 == after && after + 1 < (u_long)split_size);
+    assert(before + 1 == after && after + 1 < (size_t)split_size);
     assert(ffmpeg_find_silence((char *)split_data, split_size, 1500, 0, 100, 0, 0, 1, &before,
                                &after) == SR_SUCCESS);
-    assert(before + 1 == after && after + 1 < (u_long)split_size);
+    assert(before + 1 == after && after + 1 < (size_t)split_size);
     assert(ffmpeg_find_silence((char *)split_data, split_size, 0, 1000, 10000, 0, 0, 1, &before,
                                &after) == SR_ERROR_REQUIRED_WINDOW_EMPTY);
     assert(ffmpeg_find_silence((char *)split_data, split_size, 1500, 100, 300, 0, 0, 1, &before,
                                &after) == SR_ERROR_REQUIRED_WINDOW_EMPTY);
     assert(ffmpeg_find_silence((char *)split_data, split_size, -500, 10000, 0, 200, 200, 1, &before,
                                &after) == SR_SUCCESS);
-    assert(before < (u_long)split_size && after < (u_long)split_size);
+    assert(before < (size_t)split_size && after < (size_t)split_size);
     assert(ffmpeg_find_silence((char *)split_data, split_size, 500, 2000, 300, 0, 0, -1, &before,
                                &after) == SR_ERROR_INVALID_PARAM);
     assert(ffmpeg_find_silence((char *)split_data, split_size, 500, 2000, 300, 0, 0, 101, &before,

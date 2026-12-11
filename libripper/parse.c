@@ -29,15 +29,6 @@
 #define MAX_RULE_SIZE 2048
 #define MAX_SUBMATCHES 24
 
-#define PARSERULE_CMD_MATCH 0x01
-#define PARSERULE_CMD_SUBST 0x02
-
-#define PARSERULE_SKIP 0x01
-#define PARSERULE_GLOBAL 0x02
-#define PARSERULE_ICASE 0x04
-#define PARSERULE_SAVE 0x08
-#define PARSERULE_EXCLUDE 0x10
-
 static Parse_Rule m_default_rule_list[] = {
     {PARSERULE_CMD_MATCH, PARSERULE_SKIP, 0, 0, 0, 0, 0, 0, "^A suivre:", ""},
     {PARSERULE_CMD_SUBST, PARSERULE_ICASE, 0, 0, 0, 0, 0, 0, "[[:space:]]*-?[[:space:]]*mp3pro$",
@@ -47,8 +38,6 @@ static Parse_Rule m_default_rule_list[] = {
     {PARSERULE_CMD_MATCH, PARSERULE_ICASE, 1, 2, 0, 0, 0, 0,
      "^[[:space:]]*([^-]*[^-[:space:]])[[:space:]]*-[[:space:]]*(.*)[[:space:]]*$", ""},
     {0x00, 0x00, 0, 0, 0, 0, 0, 0, "", ""}};
-
-// static Parse_Rule* m_global_rule_list = m_default_rule_list;
 
 /*****************************************************************************
  * Public functions
@@ -326,15 +315,15 @@ void parse_metadata(RIP_MANAGER_INFO *rmi, TRACK_INFO *ti) {
     Parse_Rule *rulep;
 
     /* Has any m/.../s rule matched? */
-    BOOL save_track_matched = FALSE;
+    bool save_track_matched = false;
 
     /* Has any m/.../x rule matched? */
-    BOOL exclude_track_matched = FALSE;
+    bool exclude_track_matched = false;
 
     ti->artist[0] = 0;
     ti->title[0] = 0;
     ti->album[0] = 0;
-    ti->save_track = TRUE;
+    ti->save_track = true;
 
     /* Loop through rules, if we find a matching rule, then use it */
     /* For now, only default rules supported with ascii
@@ -351,24 +340,24 @@ void parse_metadata(RIP_MANAGER_INFO *rmi, TRACK_INFO *ti) {
                 /* GCS FIX: We need to return to the
                    caller that the metadata should be dropped. */
                 debug_printf("Skip rule matched\n");
-                ti->save_track = FALSE;
+                ti->save_track = false;
                 ti->have_track_info = 0;
                 return;
             } else if (rulep->flags & PARSERULE_SAVE) {
                 if (!g_regex_match(rulep->reg, query_string, 0, NULL)) {
                     if (!save_track_matched)
-                        ti->save_track = FALSE;
+                        ti->save_track = false;
                     continue;
                 }
                 if (!exclude_track_matched) {
-                    ti->save_track = TRUE;
-                    save_track_matched = TRUE;
+                    ti->save_track = true;
+                    save_track_matched = true;
                 }
             } else if (rulep->flags & PARSERULE_EXCLUDE) {
                 if (g_regex_match(rulep->reg, query_string, 0, NULL) && !save_track_matched) {
                     /* Rule matched => Exclude track */
-                    ti->save_track = FALSE;
-                    exclude_track_matched = TRUE;
+                    ti->save_track = false;
+                    exclude_track_matched = true;
                 }
             } else {
                 GMatchInfo *match_info;

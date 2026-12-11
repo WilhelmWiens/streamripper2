@@ -2,6 +2,7 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -36,9 +37,12 @@ int __wrap_pipe(int pipefd[2]) {
 static void test_buffer(void) {
     CBUF2 buffer = {0};
     char out[8];
-    u_long song;
+    size_t song;
 
     assert(cbuf2_init(&buffer, CONTENT_TYPE_MP3, 0, 2) == SR_ERROR_INVALID_PARAM);
+    assert(cbuf2_init(&buffer, CONTENT_TYPE_MP3, SIZE_MAX, 2) == SR_ERROR_INVALID_PARAM);
+    assert(cbuf2_init(&buffer, CONTENT_TYPE_MP3, SIZE_MAX / 2, 1) == SR_ERROR_CANT_ALLOC_MEMORY);
+    cbuf2_destroy(&buffer);
     assert(cbuf2_init(&buffer, CONTENT_TYPE_MP3, 4, 2) == SR_SUCCESS);
     assert(cbuf2_peek(&buffer, out, 1) == SR_ERROR_BUFFER_EMPTY);
     assert(cbuf2_extract(&buffer, out, 1, &song) == SR_ERROR_BUFFER_EMPTY);
@@ -93,14 +97,14 @@ static void test_http_header(void) {
     char error_header[100];
     static const struct {
         int status;
-        int expected;
+        error_code expected;
     } errors[] = {{400, SR_ERROR_HTTP_400_ERROR}, {401, SR_ERROR_HTTP_401_ERROR},
                   {403, SR_ERROR_HTTP_403_ERROR}, {404, SR_ERROR_HTTP_404_ERROR},
                   {407, SR_ERROR_HTTP_407_ERROR}, {502, SR_ERROR_HTTP_502_ERROR},
                   {503, SR_ERROR_NO_ICY_CODE}};
     static const struct {
         const char *content;
-        int expected;
+        enum ContentType expected;
     } formats[] = {{"audio/aac", CONTENT_TYPE_AAC},
                    {"application/ogg", CONTENT_TYPE_OGG},
                    {"video/nsv", CONTENT_TYPE_NSV},
@@ -110,11 +114,20 @@ static void test_http_header(void) {
     char header[] = "HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\n"
                     "Icy-MetaInt: 8192\r\n\r\n";
     char absent[] = "HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\n\r\n";
+    char unterminated[] = "HTTP/1.1 200 OK\r\nIcy-Name: Short";
+    char long_header[2200];
 
     assert(http_parse_sc_header("http://localhost/stream", header, &info) == SR_SUCCESS);
     assert(info.meta_interval == 8192);
     assert(http_parse_sc_header("http://localhost/stream", absent, &info) == SR_SUCCESS);
     assert(info.meta_interval == NO_META_INTERVAL);
+    assert(http_parse_sc_header("http://localhost/stream", unterminated, &info) == SR_SUCCESS);
+    assert(!strcmp(info.icy_name, "Short"));
+    strcpy(long_header, "HTTP/1.1 200 OK\r\nIcy-Name: ");
+    memset(long_header + strlen(long_header), 'x', 1800);
+    strcpy(long_header + strlen("HTTP/1.1 200 OK\r\nIcy-Name: ") + 1800, "\r\n\r\n");
+    assert(http_parse_sc_header("http://localhost/stream", long_header, &info) == SR_SUCCESS);
+    assert(strlen(info.icy_name) == 1800);
     assert(http_construct_sc_request("http://user:pass@example.com:8000/radio", request,
                                      "test-agent") == SR_SUCCESS);
     assert(strstr(request, "GET /radio HTTP/1.1"));
@@ -185,6 +198,22 @@ static void test_http_header(void) {
         assert(strstr(request, "Authorization: Basic YTpiYw=="));
         assert(http_construct_sc_request("http://a:bcd@example.com/", request, "") == SR_SUCCESS);
         assert(strstr(request, "Authorization: Basic YTpiY2Q="));
+        {
+            /* Long credentials must stay on one header line */
+            const char *user =
+                "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu";
+            char long_url[256];
+            gchar *credentials = g_strdup_printf("%s:b", user);
+            gchar *encoded = g_base64_encode((const guchar *)credentials, strlen(credentials));
+            gchar *expected = g_strdup_printf("Authorization: Basic %s\r\n", encoded);
+            snprintf(long_url, sizeof(long_url), "http://%s:b@example.com/", user);
+            assert(strlen(credentials) > 54);
+            assert(http_construct_sc_request(long_url, request, "") == SR_SUCCESS);
+            assert(strstr(request, expected));
+            g_free(expected);
+            g_free(encoded);
+            g_free(credentials);
+        }
         assert(http_construct_sc_request("http://example.com:0/", request, "") ==
                SR_ERROR_PARSE_FAILURE);
         assert(http_construct_sc_request("http://user@example.com/", request, "") == SR_SUCCESS);
@@ -217,26 +246,28 @@ static void test_socket_timeout_and_abort(void) {
     int pair[2];
     int bound;
     char buffer[8];
+    size_t received = 1;
 
     assert(pipe(rmi.abort_pipe) == 0);
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
     handle.s = pair[0];
-    assert(socklib_recvall(&rmi, &handle, buffer, sizeof(buffer), 1) == SR_ERROR_TIMEOUT);
+    assert(socklib_recvall(&rmi, &handle, buffer, sizeof(buffer), 1, NULL) == SR_ERROR_TIMEOUT);
     assert(write(rmi.abort_pipe[1], "x", 1) == 1);
-    assert(socklib_recvall(&rmi, &handle, buffer, sizeof(buffer), 1) ==
+    assert(socklib_recvall(&rmi, &handle, buffer, sizeof(buffer), 1, NULL) ==
            SR_ERROR_ABORT_PIPE_SIGNALLED);
     assert(read(rmi.abort_pipe[0], buffer, 1) == 1);
     assert(close(pair[1]) == 0);
-    assert(socklib_recvall(&rmi, &handle, buffer, sizeof(buffer), 0) == 0);
+    assert(socklib_recvall(&rmi, &handle, buffer, sizeof(buffer), 0, &received) == SR_SUCCESS);
+    assert(received == 0);
     socklib_close(&handle);
-    assert(socklib_sendall(&handle, buffer, 1) == SR_ERROR_SOCKET_CLOSED);
+    assert(socklib_sendall(&handle, buffer, 1, NULL) == SR_ERROR_SOCKET_CLOSED);
     assert(socklib_read_header(&rmi, &handle, buffer, sizeof(buffer)) == SR_ERROR_SOCKET_CLOSED);
     assert(close(rmi.abort_pipe[0]) == 0);
     assert(close(rmi.abort_pipe[1]) == 0);
 
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
     handle.s = pair[0];
-    handle.closed = FALSE;
+    handle.closed = false;
     assert(write(pair[1], "HTTP", 4) == 4);
     assert(shutdown(pair[1], SHUT_WR) == 0);
     assert(socklib_read_header(&rmi, &handle, buffer, sizeof(buffer)) == SR_ERROR_NO_HTTP_HEADER);
@@ -245,7 +276,7 @@ static void test_socket_timeout_and_abort(void) {
 
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
     handle.s = pair[0];
-    handle.closed = FALSE;
+    handle.closed = false;
     assert(write(pair[1], "01234567", 8) == 8);
     assert(socklib_read_header(&rmi, &handle, buffer, sizeof(buffer)) == SR_ERROR_NO_HTTP_HEADER);
     socklib_close(&handle);
@@ -254,15 +285,16 @@ static void test_socket_timeout_and_abort(void) {
     assert(pipe(rmi.abort_pipe) == 0);
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
     handle.s = pair[0];
-    handle.closed = FALSE;
+    handle.closed = false;
     assert(close(pair[0]) == 0);
-    assert(socklib_recvall(&rmi, &handle, buffer, sizeof(buffer), 0) == SR_ERROR_RECV_FAILED);
-    assert(socklib_recvall(&rmi, &handle, buffer, sizeof(buffer), 1) == SR_ERROR_SELECT_FAILED);
-    assert(socklib_sendall(&handle, buffer, 1) == SR_ERROR_SEND_FAILED);
+    assert(socklib_recvall(&rmi, &handle, buffer, sizeof(buffer), 0, NULL) == SR_ERROR_RECV_FAILED);
+    assert(socklib_recvall(&rmi, &handle, buffer, sizeof(buffer), 1, NULL) ==
+           SR_ERROR_SELECT_FAILED);
+    assert(socklib_sendall(&handle, buffer, 1, NULL) == SR_ERROR_SEND_FAILED);
     assert(close(pair[1]) == 0);
     assert(close(rmi.abort_pipe[0]) == 0);
     assert(close(rmi.abort_pipe[1]) == 0);
-    assert(socklib_open(NULL, "localhost", 80, 1) == SR_ERROR_INVALID_PARAM);
+    assert(socklib_open(NULL, "localhost", 80) == SR_ERROR_INVALID_PARAM);
 
     bound = socket(AF_INET, SOCK_STREAM, 0);
     assert(bound >= 0);
@@ -270,10 +302,8 @@ static void test_socket_timeout_and_abort(void) {
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     assert(bind(bound, (struct sockaddr *)&address, sizeof(address)) == 0);
     assert(getsockname(bound, (struct sockaddr *)&address, &address_len) == 0);
-    assert(socklib_open(&handle, "127.0.0.1", ntohs(address.sin_port), 1) ==
-           SR_ERROR_CONNECT_FAILED);
-    assert(socklib_open(&handle, "localhost", ntohs(address.sin_port), 1) ==
-           SR_ERROR_CONNECT_FAILED);
+    assert(socklib_open(&handle, "127.0.0.1", ntohs(address.sin_port)) == SR_ERROR_CONNECT_FAILED);
+    assert(socklib_open(&handle, "localhost", ntohs(address.sin_port)) == SR_ERROR_CONNECT_FAILED);
     rmi.prefs = &prefs;
     assert(http_sc_connect(&rmi, &handle, "http://example.com:0/", &info, "test") ==
            SR_ERROR_PARSE_FAILURE);
@@ -381,7 +411,7 @@ static void test_http_playlists(void) {
     char url[128];
     static const struct {
         const char *path;
-        int result;
+        error_code result;
     } cases[] = {{"station.pls", SR_SUCCESS},
                  {"station.m3u", SR_SUCCESS},
                  {"no-title.pls", SR_SUCCESS},
@@ -421,7 +451,7 @@ static void test_http_playlists(void) {
         FFmpegStreamInfo stream_info;
         static const struct {
             const char *path;
-            int result;
+            error_code result;
         } failures[] = {{"missing", SR_ERROR_HTTP_404_ERROR},
                         {"unauthorized", SR_ERROR_HTTP_401_ERROR}};
         config.abort_fd = -1;
@@ -547,18 +577,25 @@ static void test_output_files(void) {
     assert(dir);
     strcpy(track.artist, "Artist");
     strcpy(track.title, "Title");
-    assert(filelib_init(&rmi, TRUE, FALSE, 0, FALSE, FALSE, CONTENT_TYPE_MP3, dir, "%A - %T", "",
-                        FALSE, FALSE, "Station") == SR_SUCCESS);
+    assert(filelib_init(&rmi, true, false, 0, false, false, CONTENT_TYPE_MP3, dir, "%A - %T", "",
+                        false, "Station") == SR_SUCCESS);
+    assert(filelib_start(&rmi, &track) == SR_SUCCESS);
+    assert(filelib_write_track(&rmi, "previous contents", 17) == SR_SUCCESS);
+    assert(filelib_start(&rmi, &track) == SR_SUCCESS);
+    assert(filelib_write_track(&rmi, "new", 3) == SR_SUCCESS);
+    assert(g_file_get_contents(rmi.filelib_info.m_incomplete_filename, &contents, &length, NULL));
+    assert(length == 3 && !memcmp(contents, "new", 3));
+    g_free(contents);
     assert(filelib_start(&rmi, &track) == SR_SUCCESS);
     assert(filelib_write_track(&rmi, "first", 5) == SR_SUCCESS);
-    assert(filelib_end(&rmi, &track, OVERWRITE_ALWAYS, FALSE, output) == SR_SUCCESS);
+    assert(filelib_end(&rmi, &track, OVERWRITE_ALWAYS, false, output) == SR_SUCCESS);
     assert(g_file_get_contents(output, &contents, &length, NULL));
     assert(length == 5 && !memcmp(contents, "first", 5));
     g_free(contents);
 
     assert(filelib_start(&rmi, &track) == SR_SUCCESS);
     assert(filelib_write_track(&rmi, "new", 3) == SR_SUCCESS);
-    assert(filelib_end(&rmi, &track, OVERWRITE_NEVER, TRUE, output) == SR_SUCCESS);
+    assert(filelib_end(&rmi, &track, OVERWRITE_NEVER, true, output) == SR_SUCCESS);
     assert(g_file_get_contents(output, &contents, &length, NULL));
     assert(length == 5 && !memcmp(contents, "first", 5));
     g_free(contents);
@@ -566,14 +603,14 @@ static void test_output_files(void) {
 
     assert(filelib_start(&rmi, &track) == SR_SUCCESS);
     assert(filelib_write_track(&rmi, "newer!", 6) == SR_SUCCESS);
-    assert(filelib_end(&rmi, &track, OVERWRITE_LARGER, FALSE, output) == SR_SUCCESS);
+    assert(filelib_end(&rmi, &track, OVERWRITE_LARGER, false, output) == SR_SUCCESS);
     assert(g_file_get_contents(output, &contents, &length, NULL));
     assert(length == 6 && !memcmp(contents, "newer!", 6));
     g_free(contents);
 
     assert(filelib_start(&rmi, &track) == SR_SUCCESS);
     assert(filelib_write_track(&rmi, "equal?", 6) == SR_SUCCESS);
-    assert(filelib_end(&rmi, &track, OVERWRITE_LARGER, FALSE, output) == SR_SUCCESS);
+    assert(filelib_end(&rmi, &track, OVERWRITE_LARGER, false, output) == SR_SUCCESS);
     assert(g_file_get_contents(output, &contents, &length, NULL));
     assert(length == 6 && !memcmp(contents, "newer!", 6));
     g_free(contents);
@@ -581,7 +618,7 @@ static void test_output_files(void) {
 
     assert(filelib_start(&rmi, &track) == SR_SUCCESS);
     assert(filelib_write_track(&rmi, "tiny", 4) == SR_SUCCESS);
-    assert(filelib_end(&rmi, &track, OVERWRITE_LARGER, FALSE, output) == SR_SUCCESS);
+    assert(filelib_end(&rmi, &track, OVERWRITE_LARGER, false, output) == SR_SUCCESS);
     assert(g_file_get_contents(output, &contents, &length, NULL));
     assert(length == 6 && !memcmp(contents, "newer!", 6));
     g_free(contents);
@@ -589,7 +626,7 @@ static void test_output_files(void) {
 
     assert(filelib_start(&rmi, &track) == SR_SUCCESS);
     assert(filelib_write_track(&rmi, "version", 7) == SR_SUCCESS);
-    assert(filelib_end(&rmi, &track, OVERWRITE_VERSION, FALSE, output) == SR_SUCCESS);
+    assert(filelib_end(&rmi, &track, OVERWRITE_VERSION, false, output) == SR_SUCCESS);
     version = g_build_filename(dir, "Artist - Title (1).mp3", NULL);
     assert(g_file_get_contents(version, &contents, &length, NULL));
     assert(length == 6 && !memcmp(contents, "newer!", 6));
@@ -633,20 +670,20 @@ static void test_incomplete_cleanup(void) {
     times[0].tv_sec = times[1].tv_sec = time(NULL) - 8 * 86400 + 60;
     assert(utimensat(AT_FDCWD, recent, times, 0) == 0);
 
-    assert(filelib_init(&active, TRUE, FALSE, 0, FALSE, FALSE, CONTENT_TYPE_MP3, dir, "", "", FALSE,
-                        FALSE, "Station") == SR_SUCCESS);
+    assert(filelib_init(&active, true, false, 0, false, false, CONTENT_TYPE_MP3, dir, "", "", false,
+                        "Station") == SR_SUCCESS);
     assert(g_file_test(old, G_FILE_TEST_EXISTS));
     prefs.cleanup_incomplete_days = 8;
     cleaner.prefs = &prefs;
-    assert(filelib_init(&cleaner, TRUE, FALSE, 0, FALSE, FALSE, CONTENT_TYPE_MP3, dir, "", "",
-                        FALSE, FALSE, "Station") == SR_SUCCESS);
+    assert(filelib_init(&cleaner, true, false, 0, false, false, CONTENT_TYPE_MP3, dir, "", "",
+                        false, "Station") == SR_SUCCESS);
     assert(g_file_test(old, G_FILE_TEST_EXISTS));
     filelib_shutdown(&cleaner);
     filelib_shutdown(&active);
 
-    cleaner.cleanup_incomplete_attempted = FALSE;
-    assert(filelib_init(&cleaner, TRUE, FALSE, 0, FALSE, FALSE, CONTENT_TYPE_MP3, dir, "", "",
-                        FALSE, FALSE, "Station") == SR_SUCCESS);
+    cleaner.cleanup_incomplete_attempted = false;
+    assert(filelib_init(&cleaner, true, false, 0, false, false, CONTENT_TYPE_MP3, dir, "", "",
+                        false, "Station") == SR_SUCCESS);
     assert(!g_file_test(old, G_FILE_TEST_EXISTS));
     assert(g_file_test(recent, G_FILE_TEST_EXISTS));
     assert(g_file_test(pending, G_FILE_TEST_EXISTS));
@@ -675,16 +712,16 @@ static void test_show_versioning(void) {
     gsize length;
 
     assert(dir);
-    assert(filelib_init(&rmi, FALSE, FALSE, 0, FALSE, TRUE, CONTENT_TYPE_MP3, dir, "", "show",
-                        FALSE, FALSE, "Station") == SR_SUCCESS);
+    assert(filelib_init(&rmi, false, false, 0, false, true, CONTENT_TYPE_MP3, dir, "", "show",
+                        false, "Station") == SR_SUCCESS);
     show = g_strdup(rmi.filelib_info.m_show_name);
     cue = g_strdup(rmi.filelib_info.m_cue_name);
     assert(filelib_write_show(&rmi, "audio", 5) == SR_SUCCESS);
     filelib_shutdown(&rmi);
 
     memset(&rmi, 0, sizeof(rmi));
-    assert(filelib_init(&rmi, FALSE, FALSE, 0, FALSE, TRUE, CONTENT_TYPE_MP3, dir, "", "show",
-                        FALSE, FALSE, "Station") == SR_SUCCESS);
+    assert(filelib_init(&rmi, false, false, 0, false, true, CONTENT_TYPE_MP3, dir, "", "show",
+                        false, "Station") == SR_SUCCESS);
     filelib_shutdown(&rmi);
     old_show = g_build_filename(dir, "show (1).mp3", NULL);
     old_cue = g_build_filename(dir, "show (1).cue", NULL);
@@ -696,8 +733,8 @@ static void test_show_versioning(void) {
     g_free(contents);
 
     memset(&rmi, 0, sizeof(rmi));
-    assert(filelib_init(&rmi, FALSE, FALSE, 0, FALSE, TRUE, CONTENT_TYPE_MP3, dir, "", "show.mp3",
-                        FALSE, FALSE, "Station") == SR_SUCCESS);
+    assert(filelib_init(&rmi, false, false, 0, false, true, CONTENT_TYPE_MP3, dir, "", "show.mp3",
+                        false, "Station") == SR_SUCCESS);
     filelib_shutdown(&rmi);
     second_show = g_build_filename(dir, "show (2).mp3", NULL);
     second_cue = g_build_filename(dir, "show (2).cue", NULL);
@@ -728,8 +765,8 @@ static void test_output_errors(void) {
     gchar *show, *cue;
 
     assert(dir);
-    assert(filelib_init(&rmi, FALSE, FALSE, 0, FALSE, TRUE, CONTENT_TYPE_MP3, dir, "", "show",
-                        FALSE, FALSE, "Station") == SR_SUCCESS);
+    assert(filelib_init(&rmi, false, false, 0, false, true, CONTENT_TYPE_MP3, dir, "", "show",
+                        false, "Station") == SR_SUCCESS);
     show = g_strdup(rmi.filelib_info.m_show_name);
     cue = g_strdup(rmi.filelib_info.m_cue_name);
     assert(close(rmi.filelib_info.m_cue_file) == 0);
@@ -740,20 +777,20 @@ static void test_output_errors(void) {
     assert(g_remove(show) == 0);
     assert(g_remove(cue) == 0);
 
-    assert(filelib_init(&rmi, TRUE, FALSE, 0, FALSE, FALSE, CONTENT_TYPE_UNKNOWN, dir, "", "",
-                        FALSE, FALSE, "Station") == SR_ERROR_PROGRAM_ERROR);
+    assert(filelib_init(&rmi, true, false, 0, false, false, CONTENT_TYPE_UNKNOWN, dir, "", "",
+                        false, "Station") == SR_ERROR_PROGRAM_ERROR);
 
-    assert(filelib_init(&rmi, FALSE, FALSE, 0, FALSE, FALSE, CONTENT_TYPE_OGG, dir, "", "", FALSE,
-                        FALSE, "Station") == SR_SUCCESS);
+    assert(filelib_init(&rmi, false, false, 0, false, false, CONTENT_TYPE_OGG, dir, "", "", false,
+                        "Station") == SR_SUCCESS);
     assert(filelib_start(&rmi, &track) == SR_SUCCESS);
-    assert(filelib_end(&rmi, &track, OVERWRITE_ALWAYS, FALSE, NULL) == SR_SUCCESS);
+    assert(filelib_end(&rmi, &track, OVERWRITE_ALWAYS, false, NULL) == SR_SUCCESS);
     assert(filelib_write_show(&rmi, "data", 4) == SR_SUCCESS);
     assert(filelib_write_cue(&rmi, &track, 0) == SR_SUCCESS);
     filelib_shutdown(&rmi);
 
     rmi.http_info.content_type = CONTENT_TYPE_OGG;
-    assert(filelib_init(&rmi, FALSE, FALSE, 0, FALSE, TRUE, CONTENT_TYPE_OGG, dir, "", "ogg-show",
-                        FALSE, FALSE, "Station") == SR_SUCCESS);
+    assert(filelib_init(&rmi, false, false, 0, false, true, CONTENT_TYPE_OGG, dir, "", "ogg-show",
+                        false, "Station") == SR_SUCCESS);
     show = g_realloc(show, strlen(rmi.filelib_info.m_show_name) + 1);
     strcpy(show, rmi.filelib_info.m_show_name);
     assert(rmi.filelib_info.m_cue_file == -1);
@@ -782,15 +819,15 @@ static void test_sequence_and_incomplete(void) {
     assert(g_file_set_contents(existing, "old", -1, NULL));
     strcpy(track.artist, "Artist");
     strcpy(track.title, "Title");
-    assert(filelib_init(&rmi, TRUE, TRUE, -1, TRUE, FALSE, CONTENT_TYPE_MP3, dir, "%q - %A - %T",
-                        "", FALSE, FALSE, "Station") == SR_SUCCESS);
+    assert(filelib_init(&rmi, true, true, -1, true, false, CONTENT_TYPE_MP3, dir, "%q - %A - %T",
+                        "", false, "Station") == SR_SUCCESS);
     assert(filelib_start(&rmi, &track) == SR_SUCCESS);
     assert(filelib_write_track(&rmi, "old", 3) == SR_SUCCESS);
     assert(filelib_start(&rmi, &track) == SR_SUCCESS);
     backup = g_build_filename(dir, "incomplete", "Artist - Title (1).mp3", NULL);
     assert(g_file_test(backup, G_FILE_TEST_EXISTS));
     assert(filelib_write_track(&rmi, "new", 3) == SR_SUCCESS);
-    assert(filelib_end(&rmi, &track, OVERWRITE_NEVER, FALSE, output) == SR_SUCCESS);
+    assert(filelib_end(&rmi, &track, OVERWRITE_NEVER, false, output) == SR_SUCCESS);
     assert(g_str_has_suffix(output, "0005 - Artist - Title.mp3"));
     filelib_shutdown(&rmi);
     assert(g_remove(backup) == 0);
@@ -816,11 +853,11 @@ static void test_output_pattern(void) {
     strcpy(track.artist, ".Art/ist");
     strcpy(track.title, "Title?");
     strcpy(track.album, "Album:1");
-    assert(filelib_init(&rmi, TRUE, FALSE, 0, FALSE, FALSE, CONTENT_TYPE_AAC, dir,
-                        "%S/%5q-%a-%A-%%-%T", "", FALSE, FALSE, "Station...") == SR_SUCCESS);
+    assert(filelib_init(&rmi, true, false, 0, false, false, CONTENT_TYPE_AAC, dir,
+                        "%S/%5q-%a-%A-%%-%T", "", false, "Station...") == SR_SUCCESS);
     assert(filelib_start(&rmi, &track) == SR_SUCCESS);
     assert(filelib_write_track(&rmi, "data", 4) == SR_SUCCESS);
-    assert(filelib_end(&rmi, &track, OVERWRITE_ALWAYS, FALSE, output) == SR_SUCCESS);
+    assert(filelib_end(&rmi, &track, OVERWRITE_ALWAYS, false, output) == SR_SUCCESS);
     assert(g_str_has_suffix(output, "/Station/0005-Album-1-Art-ist-%-Title-.aac"));
     assert(g_file_test(output, G_FILE_TEST_EXISTS));
     filelib_shutdown(&rmi);
@@ -833,6 +870,28 @@ static void test_output_pattern(void) {
     g_free(incomplete_dir);
     g_free(station_dir);
     g_free(dir);
+}
+
+static void test_error_messages(void) {
+    int code;
+
+    assert(SR_SUCCESS == 0);
+    for (code = 0; code < SR_ERROR_COUNT; code++)
+        assert(strcmp(errors_get_string((error_code)code), "Unknown error") != 0);
+    assert(!strcmp(errors_get_string(SR_ERROR_COUNT), "Unknown error"));
+    assert(!strcmp(errors_get_string((error_code)-1), "Unknown error"));
+}
+
+static void test_long_output_directory(void) {
+    RIP_MANAGER_INFO rmi = {0};
+    gchar long_dir[SR_MAX_PATH];
+
+    /* "incomplete/" would not fit after this directory */
+    memset(long_dir, 'a', sizeof(long_dir));
+    long_dir[0] = '/';
+    long_dir[SR_MAX_PATH - 8] = '\0';
+    assert(filelib_init(&rmi, true, false, 0, false, false, CONTENT_TYPE_MP3, long_dir, "", "",
+                        false, "Station") == SR_ERROR_DIR_PATH_TOO_LONG);
 }
 
 static void test_absolute_date_pattern(void) {
@@ -848,11 +907,11 @@ static void test_absolute_date_pattern(void) {
     assert(dir);
     strcpy(track.artist, "Artist");
     strcpy(track.title, "Title");
-    assert(filelib_init(&rmi, TRUE, FALSE, 0, FALSE, FALSE, CONTENT_TYPE_MP3, unused_dir, pattern,
-                        "", TRUE, FALSE, "Station") == SR_SUCCESS);
+    assert(filelib_init(&rmi, true, false, 0, false, false, CONTENT_TYPE_MP3, unused_dir, pattern,
+                        "", true, "Station") == SR_SUCCESS);
     assert(filelib_start(&rmi, &track) == SR_SUCCESS);
     assert(filelib_write_track(&rmi, "audio", 5) == SR_SUCCESS);
-    assert(filelib_end(&rmi, &track, OVERWRITE_ALWAYS, FALSE, output) == SR_SUCCESS);
+    assert(filelib_end(&rmi, &track, OVERWRITE_ALWAYS, false, output) == SR_SUCCESS);
     assert(g_str_has_prefix(output, station_dir));
     assert(strstr(output, rmi.filelib_info.m_session_datebuf));
     assert(g_str_has_suffix(output, "_Station-Artist-Title.mp3"));
@@ -879,11 +938,11 @@ static void test_literal_output_pattern(void) {
     assert(dir);
     strcpy(track.artist, "Artist");
     strcpy(track.title, "Title");
-    assert(filelib_init(&rmi, TRUE, FALSE, 0, FALSE, FALSE, CONTENT_TYPE_MP3, dir, "%A-%7x-%Z-%%-%",
-                        "", FALSE, FALSE, "Station") == SR_SUCCESS);
+    assert(filelib_init(&rmi, true, false, 0, false, false, CONTENT_TYPE_MP3, dir, "%A-%7x-%Z-%%-%",
+                        "", false, "Station") == SR_SUCCESS);
     assert(filelib_start(&rmi, &track) == SR_SUCCESS);
     assert(filelib_write_track(&rmi, "data", 4) == SR_SUCCESS);
-    assert(filelib_end(&rmi, &track, OVERWRITE_ALWAYS, FALSE, output) == SR_SUCCESS);
+    assert(filelib_end(&rmi, &track, OVERWRITE_ALWAYS, false, output) == SR_SUCCESS);
     assert(g_str_has_suffix(output, "/Artist-%7x-%Z-%-%.mp3"));
     filelib_shutdown(&rmi);
     assert(g_remove(output) == 0);
@@ -904,15 +963,15 @@ static void test_directory_patterns(void) {
     assert(dir);
     strcpy(track.artist, "Artist");
     strcpy(track.title, "Title");
-    assert(filelib_init(&rmi, TRUE, FALSE, 0, FALSE, FALSE, CONTENT_TYPE_MP3, dir,
-                        "%Z%%/%S/%d/%A - %T", "", FALSE, FALSE, "Station") == SR_SUCCESS);
+    assert(filelib_init(&rmi, true, false, 0, false, false, CONTENT_TYPE_MP3, dir,
+                        "%Z%%/%S/%d/%A - %T", "", false, "Station") == SR_SUCCESS);
     literal = g_build_filename(dir, "%Z%", NULL);
     station = g_build_filename(literal, "Station", NULL);
     dated = g_build_filename(station, rmi.filelib_info.m_session_datebuf, NULL);
     incomplete = g_build_filename(dated, "incomplete", NULL);
     assert(filelib_start(&rmi, &track) == SR_SUCCESS);
     assert(filelib_write_track(&rmi, "data", 4) == SR_SUCCESS);
-    assert(filelib_end(&rmi, &track, OVERWRITE_ALWAYS, FALSE, output) == SR_SUCCESS);
+    assert(filelib_end(&rmi, &track, OVERWRITE_ALWAYS, false, output) == SR_SUCCESS);
     assert(g_str_has_prefix(output, dated));
     assert(g_str_has_suffix(output, "/Artist - Title.mp3"));
     filelib_shutdown(&rmi);
@@ -927,12 +986,12 @@ static void test_directory_patterns(void) {
     g_free(literal);
 
     memset(&rmi, 0, sizeof(rmi));
-    assert(filelib_init(&rmi, TRUE, FALSE, 0, FALSE, FALSE, CONTENT_TYPE_MP3, dir, "literal%", "",
-                        FALSE, FALSE, "Station") == SR_SUCCESS);
+    assert(filelib_init(&rmi, true, false, 0, false, false, CONTENT_TYPE_MP3, dir, "literal%", "",
+                        false, "Station") == SR_SUCCESS);
     literal = g_build_filename(dir, "literal%", NULL);
     incomplete = g_build_filename(literal, "incomplete", NULL);
     assert(filelib_start(&rmi, &track) == SR_SUCCESS);
-    assert(filelib_end(&rmi, &track, OVERWRITE_ALWAYS, FALSE, output) == SR_SUCCESS);
+    assert(filelib_end(&rmi, &track, OVERWRITE_ALWAYS, false, output) == SR_SUCCESS);
     assert(g_str_has_prefix(output, literal));
     assert(g_str_has_suffix(output, "/Artist - Title.mp3"));
     filelib_shutdown(&rmi);
@@ -946,7 +1005,7 @@ static void test_directory_patterns(void) {
 }
 
 static void test_counted_nsv_output(void) {
-    const int types[] = {CONTENT_TYPE_NSV, CONTENT_TYPE_ULTRAVOX};
+    const enum ContentType types[] = {CONTENT_TYPE_NSV, CONTENT_TYPE_ULTRAVOX};
     size_t i;
 
     for (i = 0; i < G_N_ELEMENTS(types); i++) {
@@ -959,10 +1018,10 @@ static void test_counted_nsv_output(void) {
         assert(dir);
         strcpy(track.artist, "Artist");
         strcpy(track.title, "Title");
-        assert(filelib_init(&rmi, TRUE, TRUE, 12, FALSE, FALSE, types[i], dir, "", "", FALSE, FALSE,
+        assert(filelib_init(&rmi, true, true, 12, false, false, types[i], dir, "", "", false,
                             "Station") == SR_SUCCESS);
         assert(filelib_start(&rmi, &track) == SR_SUCCESS);
-        assert(filelib_end(&rmi, &track, OVERWRITE_ALWAYS, FALSE, output) == SR_SUCCESS);
+        assert(filelib_end(&rmi, &track, OVERWRITE_ALWAYS, false, output) == SR_SUCCESS);
         assert(g_str_has_suffix(output, "/0012_Artist - Title.nsv"));
         filelib_shutdown(&rmi);
         incomplete = g_build_filename(dir, "incomplete", NULL);
@@ -977,13 +1036,13 @@ static void test_counted_nsv_output(void) {
 static char completed_path[SR_MAX_PATH];
 static GAsyncQueue *done_events;
 
-static void record_track_event(RIP_MANAGER_INFO *rmi, int message, void *data) {
+static void record_track_event(RIP_MANAGER_INFO *rmi, enum RipMessage message, void *data) {
     (void)rmi;
     if (message == RM_TRACK_DONE)
         g_strlcpy(completed_path, data, sizeof(completed_path));
 }
 
-static void record_done_event(RIP_MANAGER_INFO *rmi, int message, void *data) {
+static void record_done_event(RIP_MANAGER_INFO *rmi, enum RipMessage message, void *data) {
     (void)rmi;
     (void)data;
     if (message == RM_DONE)
@@ -997,7 +1056,6 @@ static void test_manager_shutdown_after_failure(void) {
 
     done_events = g_async_queue_new();
     strcpy(prefs.url, "/nonexistent-streamripper-test-input");
-    rip_manager_init();
     assert(rip_manager_start(NULL, &prefs, record_done_event) == SR_ERROR_INVALID_PARAM);
     assert(rip_manager_start(&rmi, NULL, record_done_event) == SR_ERROR_INVALID_PARAM);
     fail_pipe = 1;
@@ -1013,7 +1071,6 @@ static void test_manager_shutdown_after_failure(void) {
     assert(fcntl(write_fd, F_GETFD) == -1 && errno == EBADF);
     rip_manager_stop(rmi);
     free(rmi);
-    rip_manager_cleanup();
     g_async_queue_unref(done_events);
     done_events = NULL;
 }
@@ -1022,6 +1079,35 @@ static void test_raw_stream_metadata(void) {
     static const char *titles[] = {"StreamTitle='Artist - Song';", "StreamTitle=' Artist - Song '",
                                    "StreamTitle=' Artist - Song"};
     size_t i;
+
+    {
+        RIP_MANAGER_INFO rmi = {0};
+        STREAM_PREFS prefs = {0};
+        char metadata[32] = "StreamTitle='Artist - Song";
+        unsigned char length = sizeof(metadata) / 16;
+        int pair[2];
+
+        memset(metadata + strlen(metadata), 'x', sizeof(metadata) - strlen(metadata));
+        assert(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+        rmi.stream_sock.s = pair[0];
+        rmi.meta_interval = 8;
+        rmi.http_info.content_type = CONTENT_TYPE_MP3;
+        rmi.http_bitrate = 128;
+        rmi.find_silence = -1;
+        rmi.prefs = &prefs;
+        rmi.status_callback = record_track_event;
+        init_metadata_parser(&rmi, NULL);
+        assert(ripstream_init(&rmi) == SR_SUCCESS);
+        assert(write(pair[1], "12345678", 8) == 8);
+        assert(write(pair[1], &length, 1) == 1);
+        assert(write(pair[1], metadata, sizeof(metadata)) == sizeof(metadata));
+        assert(ripstream_rip(&rmi) == SR_SUCCESS);
+        assert(!strcmp(rmi.current_track.artist, "Artist"));
+        assert(!strcmp(rmi.current_track.title, "Songxxxxxx"));
+        ripstream_clear(&rmi);
+        parser_free(&rmi);
+        assert(close(pair[0]) == 0 && close(pair[1]) == 0);
+    }
 
     for (i = 0; i < G_N_ELEMENTS(titles); i++) {
         RIP_MANAGER_INFO rmi = {0};
@@ -1126,7 +1212,7 @@ static void test_raw_stream_metadata(void) {
 }
 
 static void test_raw_stream_without_metadata(void) {
-    static const int types[] = {CONTENT_TYPE_MP3, CONTENT_TYPE_OGG};
+    static const enum ContentType types[] = {CONTENT_TYPE_MP3, CONTENT_TYPE_OGG};
     size_t i;
 
     for (i = 0; i < G_N_ELEMENTS(types); i++) {
@@ -1191,13 +1277,13 @@ static void test_raw_stream_split(void) {
         rmi.prefs = &prefs;
         rmi.status_callback = record_track_event;
         prefs.overwrite = OVERWRITE_ALWAYS;
-        prefs.sp_opt.xs = scenario == 2 ? 0 : 2;
+        prefs.sp_opt.xs = scenario == 2 ? XS_NONE : XS_V2;
         prefs.sp_opt.xs_search_window_1 = 200;
         prefs.sp_opt.xs_search_window_2 = 200;
         prefs.sp_opt.xs_silence_length = 100;
         OPT_FLAG_SET(prefs.flags, OPT_INDIVIDUAL_TRACKS, 1);
-        assert(filelib_init(&rmi, TRUE, FALSE, 0, FALSE, FALSE, CONTENT_TYPE_MP3, dir, "", "",
-                            FALSE, FALSE, "Station") == SR_SUCCESS);
+        assert(filelib_init(&rmi, true, false, 0, false, false, CONTENT_TYPE_MP3, dir, "", "",
+                            false, "Station") == SR_SUCCESS);
         init_metadata_parser(&rmi, NULL);
         assert(ripstream_init(&rmi) == SR_SUCCESS);
         completed_path[0] = '\0';
@@ -1243,7 +1329,7 @@ static void test_raw_stream_split(void) {
 }
 
 static void test_raw_stream_write_failures(void) {
-    static const int types[] = {CONTENT_TYPE_MP3, CONTENT_TYPE_OGG, CONTENT_TYPE_MP3};
+    static const enum ContentType types[] = {CONTENT_TYPE_MP3, CONTENT_TYPE_OGG, CONTENT_TYPE_MP3};
     size_t i;
 
     for (i = 0; i < G_N_ELEMENTS(types); i++) {
@@ -1259,7 +1345,7 @@ static void test_raw_stream_write_failures(void) {
         rmi.find_silence = -1;
         rmi.prefs = &prefs;
         rmi.status_callback = record_track_event;
-        rmi.filelib_info.m_do_show = TRUE;
+        rmi.filelib_info.m_do_show = true;
         rmi.filelib_info.m_cue_file = -1;
         rmi.filelib_info.m_show_file = open(i == 2 ? "/dev/null" : "/dev/full", O_WRONLY);
         assert(rmi.filelib_info.m_show_file >= 0);
@@ -1292,8 +1378,8 @@ static void test_raw_stream_track_open_failure(void) {
     rmi.find_silence = -1;
     rmi.prefs = &prefs;
     rmi.status_callback = record_track_event;
-    assert(filelib_init(&rmi, TRUE, FALSE, 0, FALSE, FALSE, CONTENT_TYPE_MP3, dir, "", "", FALSE,
-                        FALSE, "Station") == SR_SUCCESS);
+    assert(filelib_init(&rmi, true, false, 0, false, false, CONTENT_TYPE_MP3, dir, "", "", false,
+                        "Station") == SR_SUCCESS);
     incomplete = g_build_filename(dir, "incomplete", NULL);
     assert(g_rmdir(incomplete) == 0);
     init_metadata_parser(&rmi, NULL);
@@ -1322,13 +1408,13 @@ static void test_track_lifecycle(void) {
     assert(dir);
     strcpy(track.artist, "Artist");
     strcpy(track.title, "Title");
-    track.save_track = TRUE;
+    track.save_track = true;
     prefs.flags = OPT_INDIVIDUAL_TRACKS;
     prefs.overwrite = OVERWRITE_ALWAYS;
     rmi.prefs = &prefs;
     rmi.status_callback = record_track_event;
-    assert(filelib_init(&rmi, TRUE, FALSE, 0, FALSE, FALSE, CONTENT_TYPE_MP3, dir, "%A - %T", "",
-                        FALSE, FALSE, "Station") == SR_SUCCESS);
+    assert(filelib_init(&rmi, true, false, 0, false, false, CONTENT_TYPE_MP3, dir, "%A - %T", "",
+                        false, "Station") == SR_SUCCESS);
     assert(rip_manager_start_track(&rmi, &track) == SR_SUCCESS);
     for (i = 0; i < 128; i++)
         assert(rip_manager_put_data(&rmi, buffer, sizeof(buffer)) == SR_SUCCESS);
@@ -1337,7 +1423,7 @@ static void test_track_lifecycle(void) {
     assert(g_str_has_suffix(completed_path, "/Artist - Title.mp3"));
     assert(g_file_test(completed_path, G_FILE_TEST_EXISTS));
     assert(rip_manager_put_data(&rmi, buffer, sizeof(buffer)) == SR_ERROR_CANT_WRITE_TO_FILE);
-    track.save_track = FALSE;
+    track.save_track = false;
     assert(rip_manager_start_track(&rmi, &track) == SR_SUCCESS);
     assert(rip_manager_put_data(&rmi, buffer, sizeof(buffer)) == SR_SUCCESS);
     filelib_shutdown(&rmi);
@@ -1370,7 +1456,7 @@ static void test_preferences(void) {
                             "over_write_complete=never\n"
                             "[station]\nurl=http://example.test/stream\noutput_dir=/tmp/station\n",
                             -1, NULL));
-    assert(g_setenv("XDG_CONFIG_HOME", dir, TRUE));
+    assert(g_setenv("XDG_CONFIG_HOME", dir, true));
     assert(prefs_load());
     prefs_get_stream_prefs(&loaded, "http://example.test/stream");
     assert(!strcmp(loaded.output_directory, "/tmp/station"));
@@ -1416,13 +1502,24 @@ static void test_preferences(void) {
     assert(g_file_set_contents(path,
                                "[sripper]\nversion=1.63.4\n"
                                "[stream defaults]\ndropcount=-3\nmaxMB_bytes=-1\n"
-                               "xs_padding_1=120\nxs_padding_2=450\n",
+                               "xs_padding_1=120\nxs_padding_2=450\nxs=2\n",
                                -1, NULL));
     assert(prefs_load());
     prefs_get_stream_prefs(&loaded, "http://example.test/unknown");
     assert(!strcmp(loaded.url, "http://example.test/unknown"));
     assert(loaded.dropcount == 1 && loaded.maxMB_rip_size == 0);
     assert(loaded.sp_opt.xs_padding_1 == 120 && loaded.sp_opt.xs_padding_2 == 450);
+    assert(loaded.sp_opt.xs == XS_V2);
+    assert(g_file_set_contents(path, "[sripper]\nversion=1.64.5\n[stream defaults]\nxs=0\n", -1,
+                               NULL));
+    assert(prefs_load());
+    prefs_get_stream_prefs(&loaded, "http://example.test/unknown");
+    assert(loaded.sp_opt.xs == XS_NONE);
+    assert(g_file_set_contents(path, "[sripper]\nversion=1.64.5\n[stream defaults]\nxs=7\n", -1,
+                               NULL));
+    assert(prefs_load());
+    prefs_get_stream_prefs(&loaded, "http://example.test/unknown");
+    assert(loaded.sp_opt.xs == XS_DEFAULT);
     prefs_set_stream_prefs(&loaded, NULL);
     assert(g_remove(path) == 0);
     assert(g_rmdir(prefs_dir) == 0);
@@ -1484,6 +1581,8 @@ int main(void) {
     test_output_errors();
     test_sequence_and_incomplete();
     test_output_pattern();
+    test_error_messages();
+    test_long_output_directory();
     test_absolute_date_pattern();
     test_literal_output_pattern();
     test_directory_patterns();

@@ -36,17 +36,13 @@
 /****************************************************************************
  * Function definitions
  ****************************************************************************/
-error_code socklib_init() {
-    return SR_SUCCESS;
-}
-
 /*
  * open's a tcp connection to host at port, host can be a dns name or IP,
  * socket_handle gets assigned to the handle for the connection
  */
-error_code socklib_open(HSOCKET *socket_handle, char *host, int port, int timeout) {
+error_code socklib_open(HSOCKET *socket_handle, char *host, int port) {
     int rc;
-    struct sockaddr_in address, local;
+    struct sockaddr_in address;
     struct hostent *hp;
     int len;
 
@@ -83,16 +79,13 @@ error_code socklib_open(HSOCKET *socket_handle, char *host, int port, int timeou
         return SR_ERROR_CONNECT_FAILED;
     }
 
-    socket_handle->closed = FALSE;
+    socket_handle->closed = false;
     return SR_SUCCESS;
-}
-
-void socklib_cleanup() {
 }
 
 void socklib_close(HSOCKET *socket_handle) {
     close(socket_handle->s);
-    socket_handle->closed = TRUE;
+    socket_handle->closed = true;
 }
 
 error_code socklib_read_header(RIP_MANAGER_INFO *rmi, HSOCKET *socket_handle, char *buffer,
@@ -106,12 +99,14 @@ error_code socklib_read_header(RIP_MANAGER_INFO *rmi, HSOCKET *socket_handle, ch
 
     memset(buffer, 0, size);
     for (i = 0; i < size; i++) {
-        ret = socklib_recvall(rmi, socket_handle, &buffer[i], 1, 0);
-        if (ret < 0) {
+        size_t received;
+
+        ret = socklib_recvall(rmi, socket_handle, &buffer[i], 1, 0, &received);
+        if (ret != SR_SUCCESS) {
             return ret;
         }
 
-        if (ret == 0) {
+        if (received == 0) {
             debug_printf("http header:\n%s\n", buffer);
             return SR_ERROR_NO_HTTP_HEADER;
         }
@@ -139,12 +134,14 @@ error_code socklib_read_header(RIP_MANAGER_INFO *rmi, HSOCKET *socket_handle, ch
 }
 
 error_code socklib_recvall(RIP_MANAGER_INFO *rmi, HSOCKET *socket_handle, char *buffer, int size,
-                           int timeout) {
+                           int timeout, size_t *received) {
     int ret = 0, read = 0;
     int sock;
     fd_set fds;
     struct timeval tv;
 
+    if (received)
+        *received = 0;
     sock = socket_handle->s;
     FD_ZERO(&fds);
     while (size) {
@@ -193,12 +190,16 @@ error_code socklib_recvall(RIP_MANAGER_INFO *rmi, HSOCKET *socket_handle, char *
         size -= ret;
     }
 
-    return read;
+    if (received)
+        *received = (size_t)read;
+    return SR_SUCCESS;
 }
 
-int socklib_sendall(HSOCKET *socket_handle, char *buffer, int size) {
+error_code socklib_sendall(HSOCKET *socket_handle, char *buffer, int size, size_t *sent_out) {
     int ret = 0, sent = 0;
 
+    if (sent_out)
+        *sent_out = 0;
     while (size) {
         if (socket_handle->closed)
             return SR_ERROR_SOCKET_CLOSED;
@@ -214,5 +215,7 @@ int socklib_sendall(HSOCKET *socket_handle, char *buffer, int size) {
         size -= ret;
     }
 
-    return sent;
+    if (sent_out)
+        *sent_out = (size_t)sent;
+    return SR_SUCCESS;
 }

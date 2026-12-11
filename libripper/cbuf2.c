@@ -37,6 +37,7 @@
  *   Chunks are always absolute
  *
  *****************************************************************************/
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -48,22 +49,23 @@
 /*****************************************************************************
  * Private functions
  *****************************************************************************/
-static u_long cbuf2_add(CBUF2 *cbuf2, u_long pos, u_long len);
-static void cbuf2_get_used_fragments(CBUF2 *cbuf2, u_long *frag1, u_long *frag2);
+static size_t cbuf2_add(CBUF2 *cbuf2, size_t pos, size_t len);
+static void cbuf2_get_used_fragments(CBUF2 *cbuf2, size_t *frag1, size_t *frag2);
 
 /*****************************************************************************
  * Function definitions
  *****************************************************************************/
-error_code cbuf2_init(CBUF2 *cbuf2, int content_type, unsigned long chunk_size,
-                      unsigned long num_chunks) {
-    if (chunk_size == 0 || num_chunks == 0) {
+error_code cbuf2_init(CBUF2 *cbuf2, enum ContentType content_type, size_t chunk_size,
+                      size_t num_chunks) {
+    if (chunk_size == 0 || num_chunks == 0 || chunk_size > SIZE_MAX / num_chunks) {
         return SR_ERROR_INVALID_PARAM;
     }
-    cbuf2->content_type = content_type;
-    cbuf2->chunk_size = chunk_size;
-    cbuf2->num_chunks = num_chunks;
     cbuf2->size = chunk_size * num_chunks;
     cbuf2->buf = (char *)malloc(cbuf2->size);
+    if (!cbuf2->buf) {
+        return SR_ERROR_CANT_ALLOC_MEMORY;
+    }
+    cbuf2->content_type = content_type;
     cbuf2->base_idx = 0;
     cbuf2->item_count = 0;
     cbuf2->next_song = 0;
@@ -81,9 +83,9 @@ void cbuf2_destroy(CBUF2 *cbuf2) {
     }
 }
 
-static error_code cbuf2_insert(CBUF2 *cbuf2, const char *data, u_long count) {
-    u_long ft;
-    u_long write_idx;
+static error_code cbuf2_insert(CBUF2 *cbuf2, const char *data, size_t count) {
+    size_t ft;
+    size_t write_idx;
 
     if (cbuf2_get_free(cbuf2) < count) {
         return SR_ERROR_BUFFER_FULL;
@@ -101,13 +103,13 @@ static error_code cbuf2_insert(CBUF2 *cbuf2, const char *data, u_long count) {
     return SR_SUCCESS;
 }
 
-void cbuf2_set_next_song(CBUF2 *cbuf2, u_long pos) {
+void cbuf2_set_next_song(CBUF2 *cbuf2, size_t pos) {
     cbuf2->next_song = pos;
 }
 
 /* Drop the oldest data so that requested_free_size bytes are free */
 error_code cbuf2_advance(CBUF2 *cbuf2, int requested_free_size) {
-    u_long count;
+    size_t count;
 
     if (cbuf2->item_count + requested_free_size <= cbuf2->size) {
         return SR_SUCCESS;
@@ -131,8 +133,8 @@ error_code cbuf2_advance(CBUF2 *cbuf2, int requested_free_size) {
     }
 }
 
-error_code cbuf2_extract(CBUF2 *cbuf2, char *data, u_long count, u_long *curr_song) {
-    u_long frag1, frag2;
+error_code cbuf2_extract(CBUF2 *cbuf2, char *data, size_t count, size_t *curr_song) {
+    size_t frag1, frag2;
 
     /* Don't need to lock this, only the ripping thread changes it. */
     if (cbuf2->item_count < count) {
@@ -151,7 +153,7 @@ error_code cbuf2_extract(CBUF2 *cbuf2, char *data, u_long count, u_long *curr_so
     }
     cbuf2->base_idx = cbuf2_add(cbuf2, cbuf2->base_idx, count);
     cbuf2->item_count -= count;
-    debug_printf("CE2: %d\n", cbuf2->base_idx);
+    debug_printf("CE2: %zu\n", cbuf2->base_idx);
 
     *curr_song = cbuf2->next_song;
     if (cbuf2->next_song < count) {
@@ -164,7 +166,7 @@ error_code cbuf2_extract(CBUF2 *cbuf2, char *data, u_long count, u_long *curr_so
     return SR_SUCCESS;
 }
 
-error_code cbuf2_fastforward(CBUF2 *cbuf2, u_long count) {
+error_code cbuf2_fastforward(CBUF2 *cbuf2, size_t count) {
     g_mutex_lock(&cbuf2->cbuf_lock);
     if (cbuf2->item_count < count) {
         g_mutex_unlock(&cbuf2->cbuf_lock);
@@ -177,8 +179,8 @@ error_code cbuf2_fastforward(CBUF2 *cbuf2, u_long count) {
     return SR_SUCCESS;
 }
 
-error_code cbuf2_peek(CBUF2 *cbuf2, char *data, u_long count) {
-    u_long frag1, frag2;
+error_code cbuf2_peek(CBUF2 *cbuf2, char *data, size_t count) {
+    size_t frag1, frag2;
 
     if (cbuf2->item_count < count) {
         return SR_ERROR_BUFFER_EMPTY;
@@ -196,7 +198,7 @@ error_code cbuf2_peek(CBUF2 *cbuf2, char *data, u_long count) {
     return SR_SUCCESS;
 }
 
-error_code cbuf2_insert_chunk(CBUF2 *cbuf2, const char *data, u_long count) {
+error_code cbuf2_insert_chunk(CBUF2 *cbuf2, const char *data, size_t count) {
     error_code rc;
 
     g_mutex_lock(&cbuf2->cbuf_lock);
@@ -205,15 +207,15 @@ error_code cbuf2_insert_chunk(CBUF2 *cbuf2, const char *data, u_long count) {
     return rc;
 }
 
-u_long cbuf2_get_free(CBUF2 *cbuf2) {
+size_t cbuf2_get_free(CBUF2 *cbuf2) {
     return cbuf2->size - cbuf2->item_count;
 }
 
 /* Returns the amount of contiguous free memory immediately
    following the write index */
-u_long cbuf2_get_free_tail(CBUF2 *cbuf2) {
-    unsigned long ft = cbuf2->size - cbuf2_write_index(cbuf2);
-    unsigned long fr = cbuf2_get_free(cbuf2);
+size_t cbuf2_get_free_tail(CBUF2 *cbuf2) {
+    size_t ft = cbuf2->size - cbuf2_write_index(cbuf2);
+    size_t fr = cbuf2_get_free(cbuf2);
     if (ft > fr) {
         return fr;
     } else {
@@ -223,9 +225,9 @@ u_long cbuf2_get_free_tail(CBUF2 *cbuf2) {
 
 /* Returns the amount of contiguous used memory from read_ptr
    to end of cbuf, and then from start to end of used. */
-static void cbuf2_get_used_fragments(CBUF2 *cbuf2, u_long *frag1, u_long *frag2) {
-    u_long ut = cbuf2->size - cbuf2->base_idx;
-    u_long us = cbuf2->item_count;
+static void cbuf2_get_used_fragments(CBUF2 *cbuf2, size_t *frag1, size_t *frag2) {
+    size_t ut = cbuf2->size - cbuf2->base_idx;
+    size_t us = cbuf2->item_count;
     if (us > ut) {
         *frag1 = ut;
         *frag2 = us - ut;
@@ -235,25 +237,25 @@ static void cbuf2_get_used_fragments(CBUF2 *cbuf2, u_long *frag1, u_long *frag2)
     }
 }
 
-u_long cbuf2_write_index(CBUF2 *cbuf2) {
+size_t cbuf2_write_index(CBUF2 *cbuf2) {
     return cbuf2_add(cbuf2, cbuf2->base_idx, cbuf2->item_count);
 }
 
-static u_long cbuf2_add(CBUF2 *cbuf2, u_long pos, u_long len) {
+static size_t cbuf2_add(CBUF2 *cbuf2, size_t pos, size_t len) {
     pos += len;
     if (pos >= cbuf2->size)
         pos -= cbuf2->size;
     return pos;
 }
 
-error_code cbuf2_peek_rgn(CBUF2 *cbuf2, char *out_buf, u_long start_offset, u_long length) {
-    u_long sidx;
+error_code cbuf2_peek_rgn(CBUF2 *cbuf2, char *out_buf, size_t start_offset, size_t length) {
+    size_t sidx;
 
     if (length > cbuf2->item_count)
         return SR_ERROR_BUFFER_EMPTY;
     sidx = cbuf2_add(cbuf2, cbuf2->base_idx, start_offset);
     if (sidx + length > cbuf2->size) {
-        int first_hunk = cbuf2->size - sidx;
+        size_t first_hunk = cbuf2->size - sidx;
         memcpy(out_buf, cbuf2->buf + sidx, first_hunk);
         sidx = 0;
         length -= first_hunk;

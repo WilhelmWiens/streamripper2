@@ -9,17 +9,18 @@
 struct AudioFingerprint {
     guint32 *words;
     gsize length;
-    gboolean usable;
+    bool usable;
 };
 
-static gboolean fingerprint_informative(const AudioFingerprint *fingerprint);
+static bool fingerprint_informative(const AudioFingerprint *fingerprint);
 
 AudioFingerprint *fingerprint_read(const char *path, GError **error) {
     gchar *output = NULL, *diagnostic = NULL, *bytes = NULL;
+    gchar *path_copy = NULL;
     gchar *argv[] = {
-        "ffmpeg",     "-nostdin", "-v",          "error", "-y",    "-xerror", "-protocol_whitelist",
-        "file,pipe",  "-i",       (gchar *)path, "-map",  "0:a:0", "-f",      "chromaprint",
-        "-fp_format", "raw",      NULL,          NULL};
+        "ffmpeg",     "-nostdin", "-v", "error", "-y",    "-xerror", "-protocol_whitelist",
+        "file,pipe",  "-i",       NULL, "-map",  "0:a:0", "-f",      "chromaprint",
+        "-fp_format", "raw",      NULL, NULL};
     AudioFingerprint *fingerprint = NULL;
     gsize size = 0, i;
     gint status, fd;
@@ -29,6 +30,8 @@ AudioFingerprint *fingerprint_read(const char *path, GError **error) {
     if (fd < 0)
         return NULL;
     close(fd);
+    path_copy = g_strdup(path);
+    argv[9] = path_copy;
     argv[16] = output;
     if (!g_spawn_sync(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, &diagnostic, &status,
                       error))
@@ -68,17 +71,18 @@ done:
     if (g_unlink(output) != 0)
         g_warning("Could not remove temporary fingerprint %s", output);
     g_free(output);
+    g_free(path_copy);
     g_free(diagnostic);
     g_free(bytes);
     return fingerprint;
 }
 
-static gboolean fingerprint_informative(const AudioFingerprint *f) {
+static bool fingerprint_informative(const AudioFingerprint *f) {
     GHashTable *distinct;
     gsize i;
-    gboolean result;
+    bool result;
     if (f->length < 220)
-        return FALSE;
+        return false;
     distinct = g_hash_table_new(g_direct_hash, g_direct_equal);
     for (i = 0; i < f->length; i++)
         g_hash_table_add(distinct, GUINT_TO_POINTER(f->words[i]));
@@ -87,15 +91,15 @@ static gboolean fingerprint_informative(const AudioFingerprint *f) {
     return result;
 }
 
-gboolean fingerprint_is_usable(const AudioFingerprint *f) {
+bool fingerprint_is_usable(const AudioFingerprint *f) {
     return f->usable;
 }
 
-gboolean fingerprint_matches(const AudioFingerprint *a, const AudioFingerprint *b) {
+bool fingerprint_matches(const AudioFingerprint *a, const AudioFingerprint *b) {
     gint offset;
     gsize larger;
     if (!fingerprint_is_usable(a) || !fingerprint_is_usable(b))
-        return FALSE;
+        return false;
     larger = MAX(a->length, b->length);
     for (offset = -24; offset <= 24; offset++) {
         gsize ai = offset > 0 ? (gsize)offset : 0;
@@ -127,9 +131,9 @@ gboolean fingerprint_matches(const AudioFingerprint *a, const AudioFingerprint *
             if (errors[i] * 100 > counts[i] * 32 * 5)
                 break;
         if (i == 4)
-            return TRUE;
+            return true;
     }
-    return FALSE;
+    return false;
 }
 
 void fingerprint_free(AudioFingerprint *fingerprint) {

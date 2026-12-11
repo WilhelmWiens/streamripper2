@@ -7,10 +7,11 @@ GLIB_LIBS = $(shell $(PKGCONFIG) --libs glib-2.0)
 FFMPEG_CFLAGS = $(shell $(PKGCONFIG) --cflags $(FFMPEG_PKGS))
 FFMPEG_LIBS = $(shell $(PKGCONFIG) --libs $(FFMPEG_PKGS))
 LIBRIPPER_PATH ?= ../build
-STREAMRIPPER ?= ../streamripper
+STREAMRIPPER ?= ../streamripper2
 TEST_BUILD ?= .
 
-CFLAGS = -Wall -Wextra -I../libripper $(GLIB_CFLAGS) $(FFMPEG_CFLAGS) $(EXTRA_CFLAGS)
+WERROR ?= -Werror
+CFLAGS = -Wall -Wextra -Wshadow -Wcast-qual $(WERROR) -I../libripper $(GLIB_CFLAGS) $(FFMPEG_CFLAGS) $(EXTRA_CFLAGS)
 LDLIBS = $(LIBRIPPER_PATH)/libripper.a -lm $(GLIB_LIBS) $(FFMPEG_LIBS) $(EXTRA_LDFLAGS)
 
 .PHONY: all test test-e2e clean

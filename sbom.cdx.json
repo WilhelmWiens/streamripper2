@@ -1,0 +1,124 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "serialNumber": "urn:uuid:6f1c4f0e-3b0a-4d2e-9a53-2f7c8d1b5e44",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "bom-ref": "streamripper2",
+      "type": "application",
+      "name": "streamripper2",
+      "version": "1.64.6.2",
+      "description": "Records Shoutcast and Icecast streams and splits them into tracks",
+      "licenses": [
+        { "license": { "id": "GPL-2.0-only" } }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/streamripper/streamripper",
+          "comment": "Upstream project this program is derived from"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "bom-ref": "glib-2.0",
+      "type": "library",
+      "name": "glib-2.0",
+      "description": "GLib, linked dynamically (minimum version 2.52)",
+      "scope": "required",
+      "licenses": [
+        { "license": { "id": "LGPL-2.1-or-later" } }
+      ],
+      "externalReferences": [
+        { "type": "website", "url": "https://gitlab.gnome.org/GNOME/glib" }
+      ],
+      "properties": [
+        { "name": "version-source", "value": "system package" }
+      ]
+    },
+    {
+      "bom-ref": "libavformat",
+      "type": "library",
+      "name": "libavformat",
+      "description": "FFmpeg container and network input, linked dynamically",
+      "scope": "required",
+      "licenses": [
+        { "license": { "id": "LGPL-2.1-or-later" } }
+      ],
+      "externalReferences": [
+        { "type": "website", "url": "https://ffmpeg.org/" }
+      ],
+      "properties": [
+        { "name": "version-source", "value": "system package" },
+        { "name": "license-note", "value": "Some FFmpeg builds enable GPL components; check the packaged build" }
+      ]
+    },
+    {
+      "bom-ref": "libavcodec",
+      "type": "library",
+      "name": "libavcodec",
+      "description": "FFmpeg audio decoders, linked dynamically",
+      "scope": "required",
+      "licenses": [
+        { "license": { "id": "LGPL-2.1-or-later" } }
+      ],
+      "externalReferences": [
+        { "type": "website", "url": "https://ffmpeg.org/" }
+      ],
+      "properties": [
+        { "name": "version-source", "value": "system package" },
+        { "name": "license-note", "value": "Some FFmpeg builds enable GPL components; check the packaged build" }
+      ]
+    },
+    {
+      "bom-ref": "libavutil",
+      "type": "library",
+      "name": "libavutil",
+      "description": "FFmpeg utility library, linked dynamically",
+      "scope": "required",
+      "licenses": [
+        { "license": { "id": "LGPL-2.1-or-later" } }
+      ],
+      "externalReferences": [
+        { "type": "website", "url": "https://ffmpeg.org/" }
+      ],
+      "properties": [
+        { "name": "version-source", "value": "system package" },
+        { "name": "license-note", "value": "Some FFmpeg builds enable GPL components; check the packaged build" }
+      ]
+    },
+    {
+      "bom-ref": "ffmpeg-executable",
+      "type": "application",
+      "name": "ffmpeg",
+      "description": "Optional executable run by -o fingerprint; needs the Chromaprint muxer",
+      "scope": "optional",
+      "externalReferences": [
+        { "type": "website", "url": "https://ffmpeg.org/" }
+      ],
+      "properties": [
+        { "name": "version-source", "value": "system package" }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "streamripper2",
+      "dependsOn": [
+        "glib-2.0",
+        "libavformat",
+        "libavcodec",
+        "libavutil",
+        "ffmpeg-executable"
+      ]
+    },
+    { "ref": "glib-2.0", "dependsOn": [] },
+    { "ref": "libavformat", "dependsOn": [] },
+    { "ref": "libavcodec", "dependsOn": [] },
+    { "ref": "libavutil", "dependsOn": [] },
+    { "ref": "ffmpeg-executable", "dependsOn": [] }
+  ]
+}

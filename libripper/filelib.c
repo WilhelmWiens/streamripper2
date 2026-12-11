@@ -41,50 +41,51 @@
 /*****************************************************************************
  * Private Functions
  *****************************************************************************/
-static error_code mkdir_if_needed(RIP_MANAGER_INFO *rmi, gchar *str);
-static error_code mkdir_recursive(RIP_MANAGER_INFO *rmi, gchar *str, int make_last);
+static error_code mkdir_if_needed(gchar *str);
+static error_code mkdir_recursive(gchar *str, int make_last);
 static void close_file(int *fp);
 static void close_files(RIP_MANAGER_INFO *rmi);
-static error_code filelib_write(int fp, char *buf, u_long size);
-static BOOL file_exists(RIP_MANAGER_INFO *rmi, gchar *filename);
+static error_code filelib_write(int fp, char *buf, size_t size);
+static bool file_exists(gchar *filename);
 static void trim_filename(RIP_MANAGER_INFO *rmi, gchar *out, gchar *filename);
 static void trim_mp3_suffix(RIP_MANAGER_INFO *rmi, gchar *filename);
-static error_code filelib_open_for_write(RIP_MANAGER_INFO *rmi, int *fp, gchar *filename);
+static error_code filelib_open_for_write(int *fp, gchar *filename);
 static void parse_and_subst_dir(RIP_MANAGER_INFO *rmi, gchar *pattern_head, gchar *pattern_tail,
                                 gchar *opat_path, int is_for_showfile);
 static void parse_and_subst_pat(RIP_MANAGER_INFO *rmi, gchar *newfile, TRACK_INFO *ti,
-                                gchar *directory, gchar *pattern, gchar *extension);
-static void set_default_pattern(RIP_MANAGER_INFO *rmi, BOOL get_separate_dirs, BOOL do_count);
+                                gchar *directory, gchar *pattern, const gchar *extension);
+static void set_default_pattern(RIP_MANAGER_INFO *rmi, bool get_separate_dirs, bool do_count);
 static error_code set_output_directory(RIP_MANAGER_INFO *rmi, gchar *global_output_directory,
                                        gchar *global_output_pattern, gchar *output_pattern,
                                        gchar *output_directory, gchar *default_pattern,
-                                       gchar *default_pattern_tail, int get_separate_dirs,
-                                       int get_date_stamp, int is_for_showfile);
-static error_code sr_getcwd(RIP_MANAGER_INFO *rmi, gchar *dirbuf);
+                                       gchar *default_pattern_tail, int is_for_showfile);
+static error_code sr_getcwd(gchar *dirbuf);
 static error_code add_trailing_slash(gchar *str);
-static int get_next_sequence_number(RIP_MANAGER_INFO *rmi, gchar *fn_base);
-static void fill_date_buf(RIP_MANAGER_INFO *rmi, gchar *datebuf, int datebuf_len);
+static int get_next_sequence_number(gchar *fn_base);
+static void fill_date_buf(gchar *datebuf, int datebuf_len);
 static error_code filelib_open_showfiles(RIP_MANAGER_INFO *rmi);
-static void move_file(RIP_MANAGER_INFO *rmi, gchar *new_filename, gchar *old_filename);
+static void move_file(gchar *new_filename, gchar *old_filename);
 static gchar *replace_invalid_chars(gchar *str);
 static void remove_trailing_periods(gchar *str);
-static BOOL new_file_is_better(RIP_MANAGER_INFO *rmi, gchar *oldfile, gchar *newfile);
-static void delete_file(RIP_MANAGER_INFO *rmi, gchar *filename);
-static void truncate_file(RIP_MANAGER_INFO *rmi, gchar *filename);
-static void filelib_rename_versioned(gchar **new_fn, RIP_MANAGER_INFO *rmi, gchar *directory,
-                                     gchar *fnbase, gchar *extension);
+static bool new_file_is_better(gchar *oldfile, gchar *newfile);
+static void delete_file(gchar *filename);
+static void truncate_file(gchar *filename);
+static void filelib_rename_versioned(gchar **new_fn, gchar *directory, gchar *fnbase,
+                                     const gchar *extension);
 static void cleanup_incomplete(int dirfd, const char *directory, unsigned int days);
 
 /*****************************************************************************
  * Public Functions
  *****************************************************************************/
-error_code filelib_init(RIP_MANAGER_INFO *rmi, BOOL do_individual_tracks, BOOL do_count,
-                        int count_start, BOOL keep_incomplete, BOOL do_show_file, int content_type,
+error_code filelib_init(RIP_MANAGER_INFO *rmi, bool do_individual_tracks, bool do_count,
+                        int count_start, bool keep_incomplete, bool do_show_file,
+                        enum ContentType content_type,
                         char *output_directory, /* Locale encoded - from command line */
                         char *output_pattern,   /* Locale encoded - from command line */
                         char *showfile_pattern, /* Locale encoded - from command line */
-                        int get_separate_dirs, int get_date_stamp, char *icy_name) {
+                        int get_separate_dirs, char *icy_name) {
     FILELIB_INFO *fli = &rmi->filelib_info;
+    error_code ret;
     gchar tmp_output_directory[SR_MAX_PATH];
     gchar tmp_output_pattern[SR_MAX_PATH];
     gchar tmp_showfile_pattern[SR_MAX_PATH];
@@ -100,7 +101,7 @@ error_code filelib_init(RIP_MANAGER_INFO *rmi, BOOL do_individual_tracks, BOOL d
     fli->m_do_individual_tracks = do_individual_tracks;
     fli->m_track_no = 1;
     fli->m_fingerprint_worker = NULL;
-    fli->m_incomplete_lock_open = FALSE;
+    fli->m_incomplete_lock_open = false;
 
     debug_printf("FILELIB_INIT: output_directory=%s\n", output_directory ? output_directory : "");
     debug_printf("FILELIB_INIT: output_pattern=%s\n", output_pattern ? output_pattern : "");
@@ -145,7 +146,7 @@ error_code filelib_init(RIP_MANAGER_INFO *rmi, BOOL do_individual_tracks, BOOL d
     }
 
     /* Initialize session date */
-    fill_date_buf(rmi, fli->m_session_datebuf, DATEBUF_LEN);
+    fill_date_buf(fli->m_session_datebuf, DATEBUF_LEN);
 
     /* Set up the proper pattern if we're using -q and -s flags */
     set_default_pattern(rmi, get_separate_dirs, do_count);
@@ -154,19 +155,25 @@ error_code filelib_init(RIP_MANAGER_INFO *rmi, BOOL do_individual_tracks, BOOL d
        that contains the incomplete dir and the show files.
        It might not contain the complete files if an output_pattern
        was specified. */
-    set_output_directory(rmi, fli->m_output_directory, fli->m_output_pattern, tmp_output_pattern,
-                         tmp_output_directory, fli->m_default_pattern, "%A - %T", get_separate_dirs,
-                         get_date_stamp, 0);
+    ret = set_output_directory(rmi, fli->m_output_directory, fli->m_output_pattern,
+                               tmp_output_pattern, tmp_output_directory, fli->m_default_pattern,
+                               "%A - %T", 0);
+    if (ret != SR_SUCCESS)
+        return ret;
     debug_printf("m_output_directory: %s\n", fli->m_output_directory);
     debug_printf("m_output_pattern: %s\n", fli->m_output_pattern);
-    snprintf(fli->m_incomplete_directory, SR_MAX_PATH, "%sincomplete/", fli->m_output_directory);
+    if (strlen(fli->m_output_directory) + strlen("incomplete/") >= SR_MAX_PATH) {
+        return SR_ERROR_DIR_PATH_TOO_LONG;
+    }
+    g_strlcpy(fli->m_incomplete_directory, fli->m_output_directory, SR_MAX_PATH);
+    g_strlcat(fli->m_incomplete_directory, "incomplete/", SR_MAX_PATH);
 
     /* Recursively make the output directory & incomplete directory */
     if (fli->m_do_individual_tracks) {
         debug_printf("Trying to make output_directory: %s\n", fli->m_output_directory);
-        mkdir_recursive(rmi, fli->m_output_directory, 1);
+        mkdir_recursive(fli->m_output_directory, 1);
         debug_printf("Trying to make incomplete_directory: %s\n", fli->m_incomplete_directory);
-        mkdir_if_needed(rmi, fli->m_incomplete_directory);
+        mkdir_if_needed(fli->m_incomplete_directory);
 
         fli->m_incomplete_lock =
             open(fli->m_incomplete_directory, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -175,10 +182,10 @@ error_code filelib_init(RIP_MANAGER_INFO *rmi, BOOL do_individual_tracks, BOOL d
                     fli->m_incomplete_directory, g_strerror(errno));
             return SR_ERROR_INVALID_DIRECTORY;
         }
-        fli->m_incomplete_lock_open = TRUE;
+        fli->m_incomplete_lock_open = true;
         if (rmi->prefs && rmi->prefs->cleanup_incomplete_days &&
             !rmi->cleanup_incomplete_attempted) {
-            rmi->cleanup_incomplete_attempted = TRUE;
+            rmi->cleanup_incomplete_attempted = true;
             if (flock(fli->m_incomplete_lock, LOCK_EX | LOCK_NB) == 0) {
                 cleanup_incomplete(fli->m_incomplete_lock, fli->m_incomplete_directory,
                                    rmi->prefs->cleanup_incomplete_days);
@@ -189,7 +196,7 @@ error_code filelib_init(RIP_MANAGER_INFO *rmi, BOOL do_individual_tracks, BOOL d
                 fprintf(stderr, "Cannot lock incomplete directory %s: %s\n",
                         fli->m_incomplete_directory, g_strerror(errno));
                 close(fli->m_incomplete_lock);
-                fli->m_incomplete_lock_open = FALSE;
+                fli->m_incomplete_lock_open = false;
                 return SR_ERROR_INVALID_DIRECTORY;
             }
         }
@@ -197,7 +204,7 @@ error_code filelib_init(RIP_MANAGER_INFO *rmi, BOOL do_individual_tracks, BOOL d
             fprintf(stderr, "Cannot lock incomplete directory %s: %s\n",
                     fli->m_incomplete_directory, g_strerror(errno));
             close(fli->m_incomplete_lock);
-            fli->m_incomplete_lock_open = FALSE;
+            fli->m_incomplete_lock_open = false;
             return SR_ERROR_INVALID_DIRECTORY;
         }
     }
@@ -213,11 +220,12 @@ error_code filelib_init(RIP_MANAGER_INFO *rmi, BOOL do_individual_tracks, BOOL d
                 return SR_ERROR_DIR_PATH_TOO_LONG;
             }
         }
-        set_output_directory(rmi, fli->m_showfile_directory, fli->m_showfile_pattern,
-                             tmp_showfile_pattern, tmp_output_directory,
-                             fli->m_default_showfile_pattern, "", get_separate_dirs, get_date_stamp,
-                             1);
-        mkdir_recursive(rmi, fli->m_showfile_directory, 1);
+        ret = set_output_directory(rmi, fli->m_showfile_directory, fli->m_showfile_pattern,
+                                   tmp_showfile_pattern, tmp_output_directory,
+                                   fli->m_default_showfile_pattern, "", 1);
+        if (ret != SR_SUCCESS)
+            return ret;
+        mkdir_recursive(fli->m_showfile_directory, 1);
         filelib_open_showfiles(rmi);
     }
 
@@ -226,9 +234,9 @@ error_code filelib_init(RIP_MANAGER_INFO *rmi, BOOL do_individual_tracks, BOOL d
 
 error_code filelib_start(RIP_MANAGER_INFO *rmi, TRACK_INFO *ti) {
     FILELIB_INFO *fli = &rmi->filelib_info;
-    gchar newfile[TEMP_STR_LEN];
-    gchar fnbase[TEMP_STR_LEN];
-    gchar fnbase1[TEMP_STR_LEN];
+    gchar newfile[SR_MAX_PATH + TEMP_STR_LEN];
+    gchar fnbase[MAX_TRACK_LEN];
+    gchar fnbase1[2 * MAX_TRACK_LEN + 4];
 
     if (!fli->m_do_individual_tracks)
         return SR_SUCCESS;
@@ -236,15 +244,15 @@ error_code filelib_start(RIP_MANAGER_INFO *rmi, TRACK_INFO *ti) {
     close_file(&fli->m_file);
 
     /* Compose and trim filename (not including directory) */
-    snprintf(fnbase1, TEMP_STR_LEN, "%s - %s", ti->artist, ti->title);
+    snprintf(fnbase1, sizeof(fnbase1), "%s - %s", ti->artist, ti->title);
     trim_filename(rmi, fnbase, fnbase1);
-    snprintf(newfile, TEMP_STR_LEN, "%s%s%s", fli->m_incomplete_directory, fnbase,
+    snprintf(newfile, sizeof(newfile), "%s%s%s", fli->m_incomplete_directory, fnbase,
              fli->m_extension);
     if (fli->m_keep_incomplete) {
-        filelib_rename_versioned(0, rmi, fli->m_incomplete_directory, fnbase, fli->m_extension);
+        filelib_rename_versioned(0, fli->m_incomplete_directory, fnbase, fli->m_extension);
     }
     strcpy(fli->m_incomplete_filename, newfile);
-    return filelib_open_for_write(rmi, &fli->m_file, newfile);
+    return filelib_open_for_write(&fli->m_file, newfile);
 }
 
 error_code filelib_write_cue(RIP_MANAGER_INFO *rmi, TRACK_INFO *ti, int secs) {
@@ -268,12 +276,12 @@ error_code filelib_write_cue(RIP_MANAGER_INFO *rmi, TRACK_INFO *ti, int secs) {
     return rc;
 }
 
-error_code filelib_write_track(RIP_MANAGER_INFO *rmi, char *buf, u_long size) {
+error_code filelib_write_track(RIP_MANAGER_INFO *rmi, char *buf, size_t size) {
     FILELIB_INFO *fli = &rmi->filelib_info;
     return filelib_write(fli->m_file, buf, size);
 }
 
-error_code filelib_write_show(RIP_MANAGER_INFO *rmi, char *buf, u_long size) {
+error_code filelib_write_show(RIP_MANAGER_INFO *rmi, char *buf, size_t size) {
     FILELIB_INFO *fli = &rmi->filelib_info;
     error_code rc;
     debug_printf("Testing to write showfile\n");
@@ -291,9 +299,9 @@ error_code filelib_write_show(RIP_MANAGER_INFO *rmi, char *buf, u_long size) {
 // Moves the file from incomplete to complete directory
 // fullpath is an output parameter
 error_code filelib_end(RIP_MANAGER_INFO *rmi, TRACK_INFO *ti, enum OverwriteOpt overwrite,
-                       BOOL truncate_dup, gchar *fullpath) {
+                       bool truncate_dup, gchar *fullpath) {
     FILELIB_INFO *fli = &rmi->filelib_info;
-    BOOL ok_to_write = TRUE;
+    bool ok_to_write = true;
     gchar new_path[TEMP_STR_LEN];
     gchar *new_fnbase;
     gchar *new_dir;
@@ -334,44 +342,44 @@ error_code filelib_end(RIP_MANAGER_INFO *rmi, TRACK_INFO *ti, enum OverwriteOpt 
             fli->m_count++;
         return SR_SUCCESS;
     }
-    mkdir_recursive(rmi, new_path, 0);
+    mkdir_recursive(new_path, 0);
 
     // If we are over writing existing tracks
     debug_printf("overwrite flag is %d\n", overwrite);
     switch (overwrite) {
     case OVERWRITE_ALWAYS:
-        ok_to_write = TRUE;
+        ok_to_write = true;
         break;
     case OVERWRITE_NEVER:
-        if (file_exists(rmi, new_path)) {
-            ok_to_write = FALSE;
+        if (file_exists(new_path)) {
+            ok_to_write = false;
         } else {
-            ok_to_write = TRUE;
+            ok_to_write = true;
         }
         break;
     case OVERWRITE_LARGER:
         /* Smart overwriting -- only overwrite if new file is bigger */
-        ok_to_write = new_file_is_better(rmi, new_path, fli->m_incomplete_filename);
+        ok_to_write = new_file_is_better(new_path, fli->m_incomplete_filename);
         break;
     case OVERWRITE_VERSION:
     default:
         new_dir = g_path_get_dirname(new_path);
         new_fnbase = g_path_get_basename(new_path);
         trim_mp3_suffix(rmi, new_fnbase);
-        filelib_rename_versioned(0, rmi, new_dir, new_fnbase, fli->m_extension);
+        filelib_rename_versioned(0, new_dir, new_fnbase, fli->m_extension);
         g_free(new_dir);
         g_free(new_fnbase);
-        ok_to_write = TRUE;
+        ok_to_write = true;
     }
 
     if (ok_to_write) {
-        if (file_exists(rmi, new_path)) {
-            delete_file(rmi, new_path);
+        if (file_exists(new_path)) {
+            delete_file(new_path);
         }
-        move_file(rmi, new_path, fli->m_incomplete_filename);
+        move_file(new_path, fli->m_incomplete_filename);
     } else {
-        if (truncate_dup && file_exists(rmi, fli->m_incomplete_filename)) {
-            truncate_file(rmi, fli->m_incomplete_filename);
+        if (truncate_dup && file_exists(fli->m_incomplete_filename)) {
+            truncate_file(fli->m_incomplete_filename);
         }
     }
 
@@ -418,7 +426,7 @@ void filelib_shutdown(RIP_MANAGER_INFO *rmi) {
     }
     if (rmi->filelib_info.m_incomplete_lock_open) {
         close(rmi->filelib_info.m_incomplete_lock);
-        rmi->filelib_info.m_incomplete_lock_open = FALSE;
+        rmi->filelib_info.m_incomplete_lock_open = false;
     }
 }
 
@@ -480,7 +488,7 @@ static void cleanup_incomplete(int dirfd, const char *directory, unsigned int da
 
 // For now we're not going to care. If it makes it good. it not, will know
 // When we try to create a file in the path.
-static error_code mkdir_if_needed(RIP_MANAGER_INFO *rmi, gchar *str) {
+static error_code mkdir_if_needed(gchar *str) {
     char s[SR_MAX_PATH];
     utf8_copy(s, str, SR_MAX_PATH);
     debug_printf("mkdir = %s -> %s\n", str, s);
@@ -491,7 +499,7 @@ static error_code mkdir_if_needed(RIP_MANAGER_INFO *rmi, gchar *str) {
 /* Recursively make directories.  If make_last == 1, then the final
    substring (after the last '/') is considered a directory rather
    than a file name */
-static error_code mkdir_recursive(RIP_MANAGER_INFO *rmi, gchar *str, int make_last) {
+static error_code mkdir_recursive(gchar *str, int make_last) {
     char s[SR_MAX_PATH];
     utf8_copy(s, str, SR_MAX_PATH);
     if (make_last) {
@@ -507,7 +515,7 @@ static error_code mkdir_recursive(RIP_MANAGER_INFO *rmi, gchar *str, int make_la
 /* This sets the value for m_default_pattern and m_default_showfile_pattern,
    using the -q & -s flags.  This function cannot overflow
    these static buffers. */
-static void set_default_pattern(RIP_MANAGER_INFO *rmi, BOOL get_separate_dirs, BOOL do_count) {
+static void set_default_pattern(RIP_MANAGER_INFO *rmi, bool get_separate_dirs, bool do_count) {
     FILELIB_INFO *fli = &rmi->filelib_info;
 
     /* Set up m_default_pattern */
@@ -538,8 +546,7 @@ static void set_default_pattern(RIP_MANAGER_INFO *rmi, BOOL get_separate_dirs, B
 static error_code set_output_directory(RIP_MANAGER_INFO *rmi, gchar *global_output_directory,
                                        gchar *global_output_pattern, gchar *output_pattern,
                                        gchar *output_directory, gchar *default_pattern,
-                                       gchar *default_pattern_tail, int get_separate_dirs,
-                                       int get_date_stamp, int is_for_showfile) {
+                                       gchar *default_pattern_tail, int is_for_showfile) {
     error_code ret;
     gchar opat_path[SR_MAX_PATH];
     gchar odir_path[SR_MAX_PATH];
@@ -550,7 +557,7 @@ static error_code set_output_directory(RIP_MANAGER_INFO *rmi, gchar *global_outp
 
     /* Initialize strings */
     odir_path[0] = 0;
-    ret = sr_getcwd(rmi, cwd_path);
+    ret = sr_getcwd(cwd_path);
     if (ret != SR_SUCCESS)
         return ret;
 
@@ -586,7 +593,8 @@ static error_code set_output_directory(RIP_MANAGER_INFO *rmi, gchar *global_outp
     }
 
     /* Fill in %S and %d patterns */
-    snprintf(pattern_head, SR_MAX_PATH, "%s%s", cwd_path, odir_path);
+    g_strlcpy(pattern_head, cwd_path, SR_MAX_PATH);
+    g_strlcat(pattern_head, odir_path, SR_MAX_PATH);
     debug_printf("Composed pattern head (%d) <- (%d,%d)\n", (int)strlen(pattern_head),
                  (int)strlen(cwd_path), (int)strlen(odir_path));
     parse_and_subst_dir(rmi, pattern_head, pattern_tail, opat_path, is_for_showfile);
@@ -703,7 +711,7 @@ static void parse_and_subst_dir(RIP_MANAGER_INFO *rmi, gchar *pattern_head, gcha
     strcpy(pattern_tail, &opat_path[op_tail_idx]);
 }
 
-static void fill_date_buf(RIP_MANAGER_INFO *rmi, gchar *datebuf, int datebuf_len) {
+static void fill_date_buf(gchar *datebuf, int datebuf_len) {
     char tmp[DATEBUF_LEN];
     time_t now = time(NULL);
     strftime(tmp, datebuf_len, "%Y_%m_%d_%H_%M_%S", localtime(&now));
@@ -719,7 +727,7 @@ static error_code add_trailing_slash(gchar *str) {
     return SR_SUCCESS;
 }
 
-static error_code sr_getcwd(RIP_MANAGER_INFO *rmi, gchar *dirbuf) {
+static error_code sr_getcwd(gchar *dirbuf) {
     char db[SR_MAX_PATH];
     if (!getcwd(db, SR_MAX_PATH)) {
         debug_printf("getcwd returned zero?\n");
@@ -743,7 +751,7 @@ static void close_files(RIP_MANAGER_INFO *rmi) {
     close_file(&fli->m_cue_file);
 }
 
-static BOOL file_exists(RIP_MANAGER_INFO *rmi, gchar *filename) {
+static bool file_exists(gchar *filename) {
     char fn[SR_MAX_PATH];
     utf8_copy(fn, filename, SR_MAX_PATH);
     return g_file_test(fn, G_FILE_TEST_EXISTS);
@@ -756,7 +764,7 @@ static BOOL file_exists(RIP_MANAGER_INFO *rmi, gchar *filename) {
 /* If (TRACK_INFO* ti) is NULL, that means we're being called for the
    showfile, and therefore some parts don't apply */
 static void parse_and_subst_pat(RIP_MANAGER_INFO *rmi, gchar *newfile, TRACK_INFO *ti,
-                                gchar *directory, gchar *pattern, gchar *extension) {
+                                gchar *directory, gchar *pattern, const gchar *extension) {
     FILELIB_INFO *fli = &rmi->filelib_info;
     gchar stripped_artist[SR_MAX_PATH];
     gchar stripped_title[SR_MAX_PATH];
@@ -765,7 +773,6 @@ static void parse_and_subst_pat(RIP_MANAGER_INFO *rmi, gchar *newfile, TRACK_INF
     gchar datebuf[DATEBUF_LEN];
     int opi = 0;
     int nfi = 0;
-    int done;
     gchar *pat = pattern;
 
     /* Reserve 5 bytes: 4 for the .mp3 extension, and 1 for null char */
@@ -774,7 +781,6 @@ static void parse_and_subst_pat(RIP_MANAGER_INFO *rmi, gchar *newfile, TRACK_INF
     strcpy(newfile, directory);
     opi = 0;
     nfi = strlen(newfile);
-    done = 0;
 
     /* Strip artist, title, album */
     debug_printf("parse_and_subst_pat: stripping\n");
@@ -790,7 +796,6 @@ static void parse_and_subst_pat(RIP_MANAGER_INFO *rmi, gchar *newfile, TRACK_INF
     debug_printf("parse_and_subst_pat: substitute pattern\n");
     while (nfi < MAX_FILEBASELEN) {
         if (pat[opi] == 0) {
-            done = 1;
             break;
         }
         if (pat[opi] != '%') {
@@ -820,7 +825,7 @@ static void parse_and_subst_pat(RIP_MANAGER_INFO *rmi, gchar *newfile, TRACK_INF
             continue;
         case 'D':
             /* current timestamp */
-            fill_date_buf(rmi, datebuf, DATEBUF_LEN);
+            fill_date_buf(datebuf, DATEBUF_LEN);
             strncat(newfile, datebuf, MAX_FILEBASELEN - nfi);
             nfi = strlen(newfile);
             opi += 2;
@@ -843,7 +848,7 @@ static void parse_and_subst_pat(RIP_MANAGER_INFO *rmi, gchar *newfile, TRACK_INF
             continue;
         case 'q':
             /* automatic sequence number */
-            snprintf(temp, DATEBUF_LEN, "%04d", get_next_sequence_number(rmi, newfile));
+            snprintf(temp, DATEBUF_LEN, "%04d", get_next_sequence_number(newfile));
             strncat(newfile, temp, MAX_FILEBASELEN - nfi);
             nfi = strlen(newfile);
             opi += 2;
@@ -860,7 +865,6 @@ static void parse_and_subst_pat(RIP_MANAGER_INFO *rmi, gchar *newfile, TRACK_INF
             /* The pattern ends in '%', but that's ok. */
             newfile[nfi++] = pat[opi++];
             newfile[nfi] = 0;
-            done = 1;
             break;
         case '0':
         case '1':
@@ -909,7 +913,7 @@ static void parse_and_subst_pat(RIP_MANAGER_INFO *rmi, gchar *newfile, TRACK_INF
     strncat(newfile, extension, SR_MAX_PATH);
 }
 
-static long get_file_size(RIP_MANAGER_INFO *rmi, gchar *filename) {
+static long get_file_size(gchar *filename) {
     FILE *fp;
     long len;
     char fn[SR_MAX_PATH];
@@ -938,43 +942,43 @@ static long get_file_size(RIP_MANAGER_INFO *rmi, gchar *filename) {
  * Added by Daniel Lord 29.06.2005 to only overwrite files with better
  * captures, modified by GCS to get file size from file system
  */
-static BOOL new_file_is_better(RIP_MANAGER_INFO *rmi, gchar *oldfile, gchar *newfile) {
+static bool new_file_is_better(gchar *oldfile, gchar *newfile) {
     long oldfilesize = 0;
     long newfilesize = 0;
 
-    oldfilesize = get_file_size(rmi, oldfile);
-    newfilesize = get_file_size(rmi, newfile);
+    oldfilesize = get_file_size(oldfile);
+    newfilesize = get_file_size(newfile);
 
     if (oldfilesize == -1) {
         /* make sure we get the file in case of errors */
         debug_printf("NFB: could not get old filesize\n");
-        return TRUE;
+        return true;
     }
 
     if (oldfilesize == newfilesize) {
         debug_printf("NFB: Size Match\n");
-        return FALSE;
+        return false;
     }
 
     if (newfilesize < oldfilesize) {
         debug_printf("NFB:newfile bigger as oldfile\n");
-        return FALSE;
+        return false;
     }
 
     debug_printf("NFB:oldfilesize = %li, newfilesize = %li, "
                  "overwriting file\n",
                  oldfilesize, newfilesize);
-    return TRUE;
+    return true;
 }
 
-static void truncate_file(RIP_MANAGER_INFO *rmi, gchar *filename) {
+static void truncate_file(gchar *filename) {
     char fn[SR_MAX_PATH];
     utf8_copy(fn, filename, SR_MAX_PATH);
     debug_printf("Trying to truncate file: %s\n", fn);
     close(open(fn, O_RDWR | O_CREAT | O_TRUNC, S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH));
 }
 
-static void move_file(RIP_MANAGER_INFO *rmi, gchar *new_filename, gchar *old_filename) {
+static void move_file(gchar *new_filename, gchar *old_filename) {
     char old_fn[SR_MAX_PATH];
     char new_fn[SR_MAX_PATH];
     utf8_copy(old_fn, old_filename, SR_MAX_PATH);
@@ -982,24 +986,24 @@ static void move_file(RIP_MANAGER_INFO *rmi, gchar *new_filename, gchar *old_fil
     rename(old_fn, new_fn);
 }
 
-static void delete_file(RIP_MANAGER_INFO *rmi, gchar *filename) {
+static void delete_file(gchar *filename) {
     char fn[SR_MAX_PATH];
     utf8_copy(fn, filename, SR_MAX_PATH);
     unlink(fn);
 }
 
-static error_code filelib_open_for_write(RIP_MANAGER_INFO *rmi, int *fp, gchar *filename) {
+static error_code filelib_open_for_write(int *fp, gchar *filename) {
     char fn[SR_MAX_PATH];
     utf8_copy(fn, filename, SR_MAX_PATH);
     debug_printf("Trying to create file: %s\n", fn);
-    *fp = open(fn, O_RDWR | O_CREAT, S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
+    *fp = open(fn, O_RDWR | O_CREAT | O_TRUNC, S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
     if (*fp == -1) {
         return SR_ERROR_CANT_CREATE_FILE;
     }
     return SR_SUCCESS;
 }
 
-static error_code filelib_write(int fp, char *buf, u_long size) {
+static error_code filelib_write(int fp, char *buf, size_t size) {
     if (fp < 0)
         return SR_ERROR_CANT_WRITE_TO_FILE;
     while (size > 0) {
@@ -1020,8 +1024,8 @@ static error_code filelib_write(int fp, char *buf, u_long size) {
 
    The new name for the file is returned in new_fn (if new_fn is not 0).
 */
-static void filelib_rename_versioned(gchar **new_fn, RIP_MANAGER_INFO *rmi, gchar *directory,
-                                     gchar *fnbase, gchar *extension) {
+static void filelib_rename_versioned(gchar **new_fn, gchar *directory, gchar *fnbase,
+                                     const gchar *extension) {
     /* Compose and trim filename (not including directory) */
     gint n = 1;
     gchar *tgt_file = g_strdup_printf("%s%s", fnbase, extension);
@@ -1032,7 +1036,7 @@ static void filelib_rename_versioned(gchar **new_fn, RIP_MANAGER_INFO *rmi, gcha
         *new_fn = 0;
     }
 
-    if (!file_exists(rmi, tgt_path)) {
+    if (!file_exists(tgt_path)) {
         debug_printf("filelib_rename_versioned: tgt_path doesn't exist (%s)\n", tgt_path);
         g_free(tgt_path);
         return;
@@ -1042,14 +1046,14 @@ static void filelib_rename_versioned(gchar **new_fn, RIP_MANAGER_INFO *rmi, gcha
         gchar *ren_file, *ren_path;
         ren_file = g_strdup_printf("%s (%d)%s", fnbase, n, extension);
         ren_path = g_build_filename(directory, ren_file, NULL);
-        if (file_exists(rmi, ren_path)) {
+        if (file_exists(ren_path)) {
             g_free(ren_file);
             g_free(ren_path);
             continue;
         }
         /* GCS FIX: This should check for ENAMETOOLONG and other errors */
         debug_printf("filelib_rename_versioned: moving file (%s)->(%s)\n", tgt_path, ren_path);
-        move_file(rmi, ren_path, tgt_path);
+        move_file(ren_path, tgt_path);
         g_free(ren_file);
         if (new_fn) {
             *new_fn = ren_path;
@@ -1061,8 +1065,7 @@ static void filelib_rename_versioned(gchar **new_fn, RIP_MANAGER_INFO *rmi, gcha
     g_free(tgt_path);
 }
 
-static void filelib_adjust_cuefile(RIP_MANAGER_INFO *rmi, gchar *new_show_name,
-                                   gchar *new_cue_name) {
+static void filelib_adjust_cuefile(gchar *new_show_name, gchar *new_cue_name) {
     gchar *tmp_fn;
     gint fd;
     FILE *fp_in, *fp_out;
@@ -1111,7 +1114,9 @@ static void filelib_adjust_cuefile(RIP_MANAGER_INFO *rmi, gchar *new_show_name,
     fwrite(cue_buf, 1, rc, fp_out);
 
     /* Skip line in input file */
-    fgets(cue_buf, 1024, fp_in);
+    if (!fgets(cue_buf, 1024, fp_in)) {
+        debug_printf("filelib_adjust_cuefile: cue file has no header line\n");
+    }
 
     /* Copy remaining bytes from input file to output file */
     while (1) {
@@ -1126,10 +1131,10 @@ static void filelib_adjust_cuefile(RIP_MANAGER_INFO *rmi, gchar *new_show_name,
     fclose(fp_out);
 
     /* Delete previous cue file */
-    delete_file(rmi, new_cue_name);
+    delete_file(new_cue_name);
 
     /* Move temp file to new cue file */
-    move_file(rmi, new_cue_name, tmp_fn);
+    move_file(new_cue_name, tmp_fn);
     g_free(tmp_fn);
 }
 
@@ -1151,12 +1156,12 @@ static error_code filelib_open_showfiles(RIP_MANAGER_INFO *rmi) {
     new_dir = g_path_get_dirname(fli->m_show_name);
     new_fnbase = g_path_get_basename(fli->m_show_name);
     trim_mp3_suffix(rmi, new_fnbase);
-    filelib_rename_versioned(&new_show_name, rmi, new_dir, new_fnbase, fli->m_extension);
-    filelib_rename_versioned(&new_cue_name, rmi, new_dir, new_fnbase, ".cue");
+    filelib_rename_versioned(&new_show_name, new_dir, new_fnbase, fli->m_extension);
+    filelib_rename_versioned(&new_cue_name, new_dir, new_fnbase, ".cue");
     if (new_show_name && new_cue_name) {
         /* Rewrite previous cue file to point to renamed mp3 showfile */
         debug_printf("Trying to adjust cuefile\n");
-        filelib_adjust_cuefile(rmi, new_show_name, new_cue_name);
+        filelib_adjust_cuefile(new_show_name, new_cue_name);
     }
     if (new_show_name)
         g_free(new_show_name);
@@ -1167,7 +1172,7 @@ static error_code filelib_open_showfiles(RIP_MANAGER_INFO *rmi) {
 
     /* Open cue file, write header */
     if (rmi->http_info.content_type != CONTENT_TYPE_OGG) {
-        rc = filelib_open_for_write(rmi, &fli->m_cue_file, fli->m_cue_name);
+        rc = filelib_open_for_write(&fli->m_cue_file, fli->m_cue_name);
         if (rc != SR_SUCCESS) {
             fli->m_do_show = 0;
             return rc;
@@ -1193,7 +1198,7 @@ static error_code filelib_open_showfiles(RIP_MANAGER_INFO *rmi) {
     }
 
     /* Open show file */
-    rc = filelib_open_for_write(rmi, &fli->m_show_file, fli->m_show_name);
+    rc = filelib_open_for_write(&fli->m_show_file, fli->m_show_name);
     if (rc != SR_SUCCESS) {
         fli->m_do_show = 0;
         return rc;
@@ -1223,7 +1228,7 @@ static void trim_mp3_suffix(RIP_MANAGER_INFO *rmi, gchar *filename) {
 
 /* GCS FIX: This may not work with filesystem charsets where 0-9 are
    not ascii compatible? */
-static int get_next_sequence_number(RIP_MANAGER_INFO *rmi, gchar *fn_base) {
+static int get_next_sequence_number(gchar *fn_base) {
     int seq = 0;
     gchar dir_name[SR_MAX_PATH];
     char dname[SR_MAX_PATH];
@@ -1245,7 +1250,7 @@ static int get_next_sequence_number(RIP_MANAGER_INFO *rmi, gchar *fn_base) {
     }
 
     utf8_copy(dname, dir_name, SR_MAX_PATH);
-    utf8_copy(fnp, (gchar *)slash, SR_MAX_PATH);
+    utf8_copy(fnp, slash, SR_MAX_PATH);
     fnp_len = strlen(fnp);
 
     /* Look through directory for a filenames that match prefix */

@@ -8,14 +8,12 @@
 #define INADDR_NONE (-1)
 #endif
 
-error_code socklib_init();
-error_code socklib_open(HSOCKET *socket_handle, char *host, int port, int timeout);
+error_code socklib_open(HSOCKET *socket_handle, char *host, int port);
 void socklib_close(HSOCKET *socket_handle);
-void socklib_cleanup();
 error_code socklib_read_header(RIP_MANAGER_INFO *rmi, HSOCKET *socket_handle, char *buffer,
                                int size);
 error_code socklib_recvall(RIP_MANAGER_INFO *rmi, HSOCKET *socket_handle, char *buffer, int size,
-                           int timeout);
-int socklib_sendall(HSOCKET *socket_handle, char *buffer, int size);
+                           int timeout, size_t *received);
+error_code socklib_sendall(HSOCKET *socket_handle, char *buffer, int size, size_t *sent);
 
 #endif //__socklib_h__

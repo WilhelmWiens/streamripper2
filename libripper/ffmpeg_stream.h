@@ -5,6 +5,7 @@
 #include <libavformat/avformat.h>
 
 #include "errors.h"
+#include "srtypes.h"
 
 typedef struct FFmpegStream FFmpegStream;
 
@@ -17,7 +18,7 @@ typedef struct FFmpegStreamConfig {
 } FFmpegStreamConfig;
 
 typedef struct FFmpegStreamInfo {
-    int content_type;
+    enum ContentType content_type;
     int bitrate;
     int sample_rate;
     int channels;
@@ -33,14 +34,14 @@ error_code ffmpeg_stream_open(FFmpegStream **stream, const FFmpegStreamConfig *c
                               FFmpegStreamInfo *info);
 void ffmpeg_stream_close(FFmpegStream **stream);
 error_code ffmpeg_stream_read_packet(FFmpegStream *stream, AVPacket *packet);
-error_code ffmpeg_stream_read_data(FFmpegStream *stream, char *buffer, int size);
+error_code ffmpeg_stream_read_data(FFmpegStream *stream, char *buffer, int size, size_t *received);
 int ffmpeg_stream_get_metadata(FFmpegStream *stream, char *metadata, int metadata_size);
 const char *ffmpeg_stream_get_format(FFmpegStream *stream);
 const AVCodecParameters *ffmpeg_stream_get_codec_parameters(FFmpegStream *stream);
 int ffmpeg_stream_get_audio_stream_index(FFmpegStream *stream);
 error_code ffmpeg_find_silence(const char *input, int input_size, int search_start_ms,
                                int search_window_ms, int silence_ms, int padding_before_ms,
-                               int padding_after_ms, int minimum_volume, u_long *position_before,
-                               u_long *position_after);
+                               int padding_after_ms, int minimum_volume, size_t *position_before,
+                               size_t *position_after);
 
 #endif

@@ -35,7 +35,7 @@ struct FingerprintWorker {
 
 static int stop_token;
 
-static gboolean same_file(const struct stat *a, const struct stat *b) {
+static bool same_file(const struct stat *a, const struct stat *b) {
 #ifdef __APPLE__
 #define STAT_MTIME st_mtimespec
 #define STAT_CTIME st_ctimespec
@@ -58,27 +58,27 @@ static void cache_entry_free(gpointer data) {
     g_free(entry);
 }
 
-static gboolean audio_filename(const char *name) {
+static bool audio_filename(const char *name) {
     const char *ext = strrchr(name, '.');
     static const char *extensions[] = {".mp3", ".aac",  ".ogg", ".opus",
                                        ".m4a", ".flac", ".wav", NULL};
     int i;
     if (!ext)
-        return FALSE;
+        return false;
     for (i = 0; extensions[i]; i++)
         if (!g_ascii_strcasecmp(ext, extensions[i]))
-            return TRUE;
-    return FALSE;
+            return true;
+    return false;
 }
 
-static gboolean is_show_file(const char *path) {
+static bool is_show_file(const char *path) {
     char *base = g_strdup(path);
     char *dot = strrchr(base, '.');
     char *cue;
-    gboolean exists;
+    bool exists;
     if (!dot) {
         g_free(base);
-        return FALSE;
+        return false;
     }
     *dot = 0;
     cue = g_strconcat(base, ".cue", NULL);
@@ -88,9 +88,8 @@ static gboolean is_show_file(const char *path) {
     return exists;
 }
 
-static gboolean find_match(FingerprintWorker *worker, const char *dir,
-                           const AudioFingerprint *wanted, char **matched,
-                           struct stat *matched_stat) {
+static bool find_match(FingerprintWorker *worker, const char *dir, const AudioFingerprint *wanted,
+                       char **matched, struct stat *matched_stat) {
     GError *error = NULL;
     GDir *directory;
     const char *name;
@@ -99,7 +98,7 @@ static gboolean find_match(FingerprintWorker *worker, const char *dir,
     if (!directory) {
         fprintf(stderr, "Fingerprint warning: cannot scan %s: %s\n", dir, error->message);
         g_clear_error(&error);
-        return FALSE;
+        return false;
     }
     while ((name = g_dir_read_name(directory))) {
         char *path = g_build_filename(dir, name, NULL);
@@ -111,12 +110,12 @@ static gboolean find_match(FingerprintWorker *worker, const char *dir,
             continue;
         }
         if (S_ISDIR(before.st_mode)) {
-            gboolean found = strcmp(path, worker->incomplete) &&
-                             find_match(worker, path, wanted, matched, matched_stat);
+            bool found = strcmp(path, worker->incomplete) &&
+                         find_match(worker, path, wanted, matched, matched_stat);
             g_free(path);
             if (found) {
                 g_dir_close(directory);
-                return TRUE;
+                return true;
             }
             continue;
         }
@@ -132,9 +131,6 @@ static gboolean find_match(FingerprintWorker *worker, const char *dir,
                 fprintf(stderr, "Fingerprint warning: cannot read %s: %s\n", path,
                         error ? error->message : "unknown error");
                 g_clear_error(&error);
-                g_hash_table_remove(worker->cache, path);
-                g_free(path);
-                continue;
             }
             if (g_lstat(path, &after) != 0 || !same_file(&before, &after)) {
                 fprintf(stderr, "Fingerprint warning: %s changed while reading\n", path);
@@ -150,16 +146,20 @@ static gboolean find_match(FingerprintWorker *worker, const char *dir,
                 g_hash_table_remove_all(worker->cache);
             g_hash_table_replace(worker->cache, g_strdup(path), entry);
         }
+        if (!entry->fingerprint) {
+            g_free(path);
+            continue;
+        }
         if (fingerprint_matches(wanted, entry->fingerprint)) {
             *matched = path;
             *matched_stat = before;
             g_dir_close(directory);
-            return TRUE;
+            return true;
         }
         g_free(path);
     }
     g_dir_close(directory);
-    return FALSE;
+    return false;
 }
 
 static char *save_versioned(const char *pending, const char *target) {
@@ -235,7 +235,7 @@ static void process_job(FingerprintWorker *worker, FingerprintJob *job) {
                         "Fingerprint warning: files changed during comparison; keeping %s\n",
                         job->pending);
             } else if (g_unlink(job->pending) == 0) {
-                result->duplicate = TRUE;
+                result->duplicate = true;
                 result->path = g_strdup(matched);
             } else {
                 fprintf(stderr, "Fingerprint warning: cannot discard %s: %s\n", job->pending,
@@ -251,7 +251,7 @@ static void process_job(FingerprintWorker *worker, FingerprintJob *job) {
     g_free(matched);
     if (!result->path) {
         result->path = g_strdup(job->pending);
-        result->error = TRUE;
+        result->error = true;
     }
     g_async_queue_push(worker->results, result);
 }
@@ -315,7 +315,7 @@ error_code fingerprint_worker_submit(FingerprintWorker *worker, const char *sour
         result->path = save_versioned(job->pending, target);
         if (!result->path) {
             result->path = g_strdup(job->pending);
-            result->error = TRUE;
+            result->error = true;
         }
         g_async_queue_push(worker->results, result);
         g_free(job->pending);
