@@ -5,7 +5,7 @@ Version:        %{_version}
 Release:        1%{?dist}
 Summary:        Record Shoutcast and Icecast streams
 License:        GPL-2.0-only
-URL:            https://streamripper.sourceforge.net/
+URL:            https://github.com/WilhelmWiens/streamripper2
 Source0:        %{name}-%{version}.tar.gz
 
 BuildRequires:  gcc
