@@ -1,0 +1,111 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  matrix:
+    runs-on: ubuntu-24.04
+    outputs:
+      packages: ${{ steps.versions.outputs.packages }}
+    steps:
+      - name: Select stable distribution releases
+        id: versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          fedora=$(curl -fsSL --retry 3 https://fedoraproject.org/releases.json |
+            jq -c '[.[].version | select(test("^[0-9]+$")) | tonumber] | unique | sort | reverse | .[:3] | map(tostring)')
+          test "$(jq 'length' <<< "$fedora")" -eq 3
+          ubuntu_versions=$(curl -fsSL --retry 3 https://changelogs.ubuntu.com/meta-release |
+            awk '/^Version: / { split($2, v, "."); if ($0 ~ /LTS/) lts=v[1] "." v[2]; latest=v[1] "." v[2] } END { if (lts == "" || latest == "") exit 1; print lts; print latest }' |
+            sort -Vu | jq -Rsc 'split("\n") | map(select(length > 0))')
+          packages=$(jq -nc --argjson fedora "$fedora" --argjson ubuntu "$ubuntu_versions" \
+            '{include: (($fedora | map({distribution: "fedora", version: ., image: ("fedora:" + .), format: "rpm"})) + ($ubuntu | map({distribution: "ubuntu", version: ., image: ("ubuntu:" + .), format: "deb"})))}')
+          echo "packages=$packages" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: matrix
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.matrix.outputs.packages) }}
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      - name: Install Ubuntu dependencies
+        if: matrix.distribution == 'ubuntu'
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y build-essential pkg-config \
+            libglib2.0-dev libavformat-dev libavcodec-dev libavutil-dev \
+            ffmpeg python3 binutils git ca-certificates
+
+      - name: Install Fedora dependencies
+        if: matrix.distribution == 'fedora'
+        env:
+          FEDORA_VERSION: ${{ matrix.version }}
+        run: |
+          dnf install -y "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-${FEDORA_VERSION}.noarch.rpm"
+          dnf install -y gcc make pkgconf-pkg-config glib2-devel ffmpeg-devel \
+            ffmpeg python3 rpm-build tar gzip git-core
+
+      - uses: actions/checkout@v4
+
+      - name: Check tag matches source version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(sed -n 's/^#define SRVERSION[[:space:]]*"\([^"]*\)".*/\1/p' libripper/version.h)
+          test -n "$version"
+          test "$TAG" = "v$version"
+
+      - name: Run tests
+        run: make test
+
+      - name: Build package
+        env:
+          PACKAGE_FORMAT: ${{ matrix.format }}
+          DISTRIBUTION: ${{ matrix.distribution }}
+          DIST_VERSION: ${{ matrix.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./release.sh
+          shopt -s nullglob
+          files=(dist/*."$PACKAGE_FORMAT")
+          test "${#files[@]}" -gt 0
+          for file in "${files[@]}"; do
+            mv "$file" "${file%.*}-${DISTRIBUTION}${DIST_VERSION}.${PACKAGE_FORMAT}"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.distribution }}-${{ matrix.version }}
+          path: dist/*.${{ matrix.format }}
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" dist/* --verify-tag --generate-notes

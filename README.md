@@ -67,7 +67,16 @@ Run `make test` for the non-container suite. Tests also require Python 3,
 `ffmpeg`, `ffprobe`, and the encoders described in [tests/README.md](tests/README.md).
 See that file for coverage, Valgrind, and container end-to-end testing.
 `./release.sh` builds Debian and RPM packages when the required native
-packaging tools are installed.
+packaging tools are installed. Set `PACKAGE_FORMAT=deb` or `PACKAGE_FORMAT=rpm`
+to build only the native package on Ubuntu or Fedora, respectively.
+
+To publish a release, update `SRVERSION` in `libripper/version.h`, commit the
+change, then push a matching tag (for example, `v2.0.0`). GitHub Actions selects
+the latest three stable Fedora releases and the latest Ubuntu LTS and newest
+Ubuntu release, runs the tests and builds native packages in their containers,
+then publishes them to the GitHub release. Fedora builds require RPM Fusion.
+The release script also passes this version to the RPM spec; when invoking
+`rpmbuild` directly, supply `_version` with `--define`.
 
 ## License and credits
 

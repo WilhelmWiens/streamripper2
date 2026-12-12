@@ -1,5 +1,3 @@
-%global _version 2.0.0
-
 Name:           streamripper2
 Version:        %{_version}
 Release:        1%{?dist}

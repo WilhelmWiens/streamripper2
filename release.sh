@@ -3,9 +3,10 @@ set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 VERSION=${VERSION:-$(sed -n 's/^#define SRVERSION[[:space:]]*"\([^"]*\)".*/\1/p' \
-	"$ROOT/libripper/rip_manager.h")}
+	"$ROOT/libripper/version.h")}
 OUTPUT=${OUTPUT:-"$ROOT/dist"}
 JOBS=${JOBS:-1}
+PACKAGE_FORMAT=${PACKAGE_FORMAT:-all}
 
 if [ -z "$VERSION" ]; then
 	echo "Unable to determine release version" >&2
@@ -21,18 +22,27 @@ require_command()
 }
 
 require_command make
-require_command dpkg-deb
-require_command dpkg
-require_command rpmbuild
-require_command tar
 require_command sed
-require_command objdump
-require_command paste
+case "$PACKAGE_FORMAT" in
+	all|deb|rpm) ;;
+	*) echo "Unknown package format: $PACKAGE_FORMAT" >&2; exit 1 ;;
+esac
+if [ "$PACKAGE_FORMAT" != rpm ]; then
+	require_command dpkg-deb
+	require_command dpkg
+	require_command objdump
+	require_command paste
+fi
+if [ "$PACKAGE_FORMAT" != deb ]; then
+	require_command rpmbuild
+	require_command tar
+fi
 
 mkdir -p "$OUTPUT"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/streamripper2-release.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT HUP INT TERM
 
+if [ "$PACKAGE_FORMAT" != rpm ]; then
 make -C "$ROOT" -j"$JOBS" BUILD="$WORK/build" PROGRAM="$WORK/streamripper2" \
 	PREFIX=/usr DESTDIR="$WORK/deb" install
 
@@ -81,7 +91,9 @@ Description: Record Shoutcast and Icecast streams
 EOF
 dpkg-deb --build --root-owner-group "$DEB_ROOT" \
 	"$OUTPUT/streamripper2_${VERSION}_${ARCH}.deb"
+fi
 
+if [ "$PACKAGE_FORMAT" != deb ]; then
 TARBALL="$WORK/streamripper2-$VERSION.tar.gz"
 tar -czf "$TARBALL" \
 	--transform "s,^,streamripper2-$VERSION/," \
@@ -92,15 +104,14 @@ tar -czf "$TARBALL" \
 	--exclude='./tests/encoding_test' \
 	--exclude='./tests/ffmpeg_stream_test' \
 	--exclude='./tests/fingerprint_test' \
+	--exclude='./tests/ripstream_test' \
 	-C "$ROOT" \
 	.clang-format .gitignore CHANGES.md LICENSE Makefile README.md THANKS.md sbom.cdx.json \
 	parse_rules.txt release.sh streamripper2.1 console libripper tests packaging
 
-RPM_SPEC="$WORK/streamripper2.spec"
-sed "s/^Version:.*/Version:        $VERSION/" \
-	"$ROOT/packaging/streamripper2.spec" >"$RPM_SPEC"
 RPM_TOP="$WORK/rpm"
-mkdir -p "$RPM_TOP"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
+mkdir -p "$RPM_TOP/BUILD" "$RPM_TOP/BUILDROOT" "$RPM_TOP/RPMS" \
+	"$RPM_TOP/SOURCES" "$RPM_TOP/SPECS" "$RPM_TOP/SRPMS"
 cp "$TARBALL" "$RPM_TOP/SOURCES/"
 rpmbuild -bb \
 	--define "_topdir $RPM_TOP" \
@@ -108,7 +119,8 @@ rpmbuild -bb \
 	--define "_builddir $RPM_TOP/BUILD" \
 	--define "_rpmdir $RPM_TOP/RPMS" \
 	--define "_srcrpmdir $RPM_TOP/SRPMS" \
-	"$RPM_SPEC"
+	"$ROOT/packaging/streamripper2.spec"
 find "$RPM_TOP/RPMS" -type f -name '*.rpm' -exec cp {} "$OUTPUT/" \;
+fi
 
 echo "Created packages in $OUTPUT"
