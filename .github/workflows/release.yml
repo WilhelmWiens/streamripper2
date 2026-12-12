@@ -54,7 +54,7 @@ jobs:
           dnf install -y gcc make pkgconf-pkg-config glib2-devel ffmpeg-free-devel \
             ffmpeg-free python3 rpm-build tar gzip git-core
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Check tag matches source version
         env:
@@ -89,7 +89,7 @@ jobs:
           dnf install -y dist/streamripper2-[0-9]*.rpm
           streamripper2 -h > /dev/null
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.distribution }}-${{ matrix.version }}
           path: dist/*.${{ matrix.format }}
@@ -101,7 +101,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
