@@ -65,7 +65,7 @@ DEB_DEPENDS=$(
 			libavformat.so.*) printf 'libavformat%s\n' "${soname#libavformat.so.}" ;;
 			libavcodec.so.*) printf 'libavcodec%s\n' "${soname#libavcodec.so.}" ;;
 			libavutil.so.*) printf 'libavutil%s\n' "${soname#libavutil.so.}" ;;
-			libglib-2.0.so.*) printf 'libglib2.0-0\n' ;;
+			libglib-2.0.so.*) printf 'libglib2.0-0t64 | libglib2.0-0\n' ;;
 			libc.so.*|libm.so.*|libpthread.so.*|libdl.so.*|librt.so.*) printf 'libc6\n' ;;
 			*) printf '__UNKNOWN__%s\n' "$soname" ;;
 		esac

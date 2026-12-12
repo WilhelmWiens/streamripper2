@@ -25,8 +25,9 @@ jobs:
           ubuntu_versions=$(curl -fsSL --retry 3 https://changelogs.ubuntu.com/meta-release |
             awk '/^Version: / { split($2, v, "."); if ($0 ~ /LTS/) lts=v[1] "." v[2]; latest=v[1] "." v[2] } END { if (lts == "" || latest == "") exit 1; print lts; print latest }' |
             sort -Vu | jq -Rsc 'split("\n") | map(select(length > 0))')
-          packages=$(jq -nc --argjson fedora "$fedora" --argjson ubuntu "$ubuntu_versions" \
-            '{include: (($fedora | map({distribution: "fedora", version: ., image: ("fedora:" + .), format: "rpm"})) + ($ubuntu | map({distribution: "ubuntu", version: ., image: ("ubuntu:" + .), format: "deb"})))}')
+          debian='["13"]'
+          packages=$(jq -nc --argjson fedora "$fedora" --argjson ubuntu "$ubuntu_versions" --argjson debian "$debian" \
+            '{include: (($fedora | map({distribution: "fedora", version: ., image: ("fedora:" + .), format: "rpm"})) + ($ubuntu | map({distribution: "ubuntu", version: ., image: ("ubuntu:" + .), format: "deb"})) + ($debian | map({distribution: "debian", version: ., image: ("debian:" + .), format: "deb"})))}')
           echo "packages=$packages" >> "$GITHUB_OUTPUT"
 
   build:
@@ -38,8 +39,8 @@ jobs:
     container:
       image: ${{ matrix.image }}
     steps:
-      - name: Install Ubuntu dependencies
-        if: matrix.distribution == 'ubuntu'
+      - name: Install Debian-based dependencies
+        if: matrix.distribution == 'ubuntu' || matrix.distribution == 'debian'
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
@@ -87,6 +88,14 @@ jobs:
         if: matrix.distribution == 'fedora'
         run: |
           dnf install -y dist/streamripper2-[0-9]*.rpm
+          streamripper2 -h > /dev/null
+
+      - name: Test DEB installation
+        if: matrix.format == 'deb'
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get install -y ./dist/streamripper2_*_*.deb
           streamripper2 -h > /dev/null
 
       - uses: actions/upload-artifact@v7
