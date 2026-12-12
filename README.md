@@ -74,7 +74,8 @@ To publish a release, update `SRVERSION` in `libripper/version.h`, commit the
 change, then push a matching tag (for example, `v2.0.0`). GitHub Actions selects
 the latest three stable Fedora releases and the latest Ubuntu LTS and newest
 Ubuntu release, runs the tests and builds native packages in their containers,
-then publishes them to the GitHub release. Fedora builds require RPM Fusion.
+then publishes them to the GitHub release. Fedora RPMs can use compatible
+FFmpeg libraries from Fedora or RPM Fusion.
 The release script also passes this version to the RPM spec; when invoking
 `rpmbuild` directly, supply `_version` with `--define`.
 

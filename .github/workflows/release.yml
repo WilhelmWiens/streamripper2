@@ -50,12 +50,9 @@ jobs:
 
       - name: Install Fedora dependencies
         if: matrix.distribution == 'fedora'
-        env:
-          FEDORA_VERSION: ${{ matrix.version }}
         run: |
-          dnf install -y "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-${FEDORA_VERSION}.noarch.rpm"
-          dnf install -y gcc make pkgconf-pkg-config glib2-devel ffmpeg-devel \
-            ffmpeg python3 rpm-build tar gzip git-core
+          dnf install -y gcc make pkgconf-pkg-config glib2-devel ffmpeg-free-devel \
+            ffmpeg-free python3 rpm-build tar gzip git-core
 
       - uses: actions/checkout@v4
 
@@ -85,6 +82,12 @@ jobs:
           for file in "${files[@]}"; do
             mv "$file" "${file%.*}-${DISTRIBUTION}${DIST_VERSION}.${PACKAGE_FORMAT}"
           done
+
+      - name: Test RPM installation
+        if: matrix.distribution == 'fedora'
+        run: |
+          dnf install -y dist/streamripper2-[0-9]*.rpm
+          streamripper2 -h > /dev/null
 
       - uses: actions/upload-artifact@v4
         with:

@@ -13,7 +13,6 @@ BuildRequires:  pkgconfig(libavformat)
 BuildRequires:  pkgconfig(libavcodec)
 BuildRequires:  pkgconfig(libavutil)
 Requires:       glib2
-Requires:       ffmpeg-libs
 
 %description
 Streamripper2 records Shoutcast and Icecast-compatible streams in their native
@@ -37,5 +36,5 @@ install -D -m 0644 streamripper2.1 %{buildroot}%{_mandir}/man1/streamripper2.1
 %{_mandir}/man1/streamripper2.1*
 
 %changelog
-* Sat Nov 28 2026 Streamripper contributors - 2.0.0
-- Package Streamripper for RPM-based distributions.
+* Sat Nov 28 2026 Streamripper2 contributors - 2.0.0
+- Package Streamripper2 for RPM-based distributions.
